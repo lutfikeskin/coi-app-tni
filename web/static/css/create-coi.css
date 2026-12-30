@@ -84,7 +84,6 @@
 .create-coi-split-form .coi-holder-fields-block { order: 1; }
 .create-coi-split-form .coi-insured-section { order: 2; }
 .create-coi-split-form .coi-coverages-section { order: 3; }
-.create-coi-split-form .coi-generate-actions { order: 4; }
 .coi-card.coi-editor-section, .create-coi-split-form > .coi-card { padding: 0 0 22px; border: 0; border-bottom: 1px solid #e4e8ec; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-card-heading { margin: 0 0 14px; border: 0; background: transparent; }
 .coi-card-heading h3 { margin: 3px 0 10px; color: var(--brand, #005aa9); font-size: 1.08rem; }
@@ -137,7 +136,7 @@
   border-top: 1px solid #edf0f2;
 }
 .coi-lienholder-vehicles:empty { margin: 0; }
-.coi-generate-actions { padding: 4px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.coi-generate-actions { padding: 4px 0 12px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .coi-generate-actions .primary-button,
 .coi-generate-actions .secondary-button {
   min-width: 140px;

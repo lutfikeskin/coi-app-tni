@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from core.application.errors import (
@@ -20,7 +22,53 @@ from core.application.errors import (
     UnsupportedMediaError,
 )
 from web.dto.errors import ErrorResponse, FieldErrorResponse
+from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
+from web.routes.shell import build_shell_context
 from web.security.unauthorized import reauthentication_response, unauthorized_response
+
+templates = Jinja2Templates(directory="web/templates")
+
+
+def _wants_error_page(request: Request, status: int) -> bool:
+    if status not in {403, 404} or request.method not in {"GET", "HEAD"}:
+        return False
+    if request.url.path == "/api" or request.url.path.startswith(("/api/", "/static/")):
+        return False
+    quality = {}
+    for value in request.headers.get("accept", "").lower().split(","):
+        media, *params = value.split(";")
+        q = next((p.strip()[2:] for p in params if p.strip().startswith("q=")), "1")
+        try:
+            quality[media.strip()] = float(q)
+        except ValueError:
+            quality[media.strip()] = 0
+    # Downloads can also be navigations. Only an explicit Accept opts into HTML.
+    html = quality.get("text/html", 0)
+    return html > 0 and html >= quality.get("application/json", 0)
+
+
+def _error_page(request: Request, status: int) -> Response:
+    signed_in = request.state.web_session is not None
+    partial = wants_partial_page(request)
+    context = (
+        build_shell_context(request, request.state.context) if signed_in and not partial else {}
+    )
+    context.update(
+        page_title="Access denied" if status == 403 else "Page not found",
+        status=status,
+        signed_in=signed_in,
+        partial=partial,
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="pages/http_error.html",
+        context=context,
+        status_code=status,
+        headers={
+            "Vary": f"Accept, {HTMX_VARY_HEADERS}",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 def _correlation_id(request: Request) -> str:
@@ -58,9 +106,12 @@ def install_error_handlers(app: FastAPI) -> None:
             return unauthorized_response(request, correlation_id=_correlation_id(request))
         if isinstance(exc, ReauthenticationRequiredError):
             return reauthentication_response(request, correlation_id=_correlation_id(request))
+        status = _application_status(exc)
+        if _wants_error_page(request, status):
+            return await run_in_threadpool(_error_page, request, status)
         return _response(
             request,
-            _application_status(exc),
+            status,
             ErrorResponse(
                 message=exc.detail,
                 error_code=exc.error_code,
@@ -94,7 +145,9 @@ def install_error_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    async def http_error(request: Request, exc: HTTPException) -> Response:
+        if _wants_error_page(request, exc.status_code):
+            return await run_in_threadpool(_error_page, request, exc.status_code)
         messages = {
             404: "The requested resource was not found.",
             405: "Method not allowed.",

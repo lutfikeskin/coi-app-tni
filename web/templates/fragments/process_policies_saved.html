@@ -1,0 +1,14 @@
+<div class="form-notice notice-success" role="status">
+  {% if no_change or request.query_params.get('noop') == '1' or request.query_params.get('prior_noop') == '1' %}
+  <strong>Exact match. No changes made.</strong>
+  {% elif request.query_params.get('manual_saved') == '1' %}
+  <strong>Manual policy saved.</strong>
+  {% elif request.query_params.get('prior_saved') == '1' %}
+  <strong>Previous policy saved.</strong>
+  {% else %}
+  <strong>Policy saved.</strong>
+  {% endif %}
+  {{ saved_policy.policy_number }} · {{ saved_policy.insured_name }}
+  <a href="/database/policies/{{ saved_policy.policy_id }}">Open saved policy</a>
+  {% if saved_policy.eligible %} · <a href="/coi/create?policy_id={{ saved_policy.policy_id }}">Create a COI</a>{% endif %}
+</div>

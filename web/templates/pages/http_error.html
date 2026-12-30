@@ -1,0 +1,18 @@
+{% if not partial %}{% extends "shell/base.html" if signed_in else "auth/base.html" %}{% endif %}
+{% block title %}{{ page_title }} · Truckers National{% endblock %}
+{% block content %}
+<section class="{{ 'record-section' if signed_in else 'auth-panel' }}" role="alert">
+  <p class="page-kicker">Error {{ status }}</p>
+  <h1>{{ page_title }}</h1>
+  {% if status == 403 %}
+  <p>Your account does not have access to this page. Contact an administrator if you need access.</p>
+  {% else %}
+  <p>We couldn’t find this page. Check the address or follow a link below.</p>
+  {% endif %}
+  {% if signed_in %}
+  <a class="primary-button" href="/dashboard">Back to Dashboard</a>
+  {% else %}
+  <a class="button button-primary" href="/">Sign in</a>
+  {% endif %}
+</section>
+{% endblock %}

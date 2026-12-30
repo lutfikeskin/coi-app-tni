@@ -12,22 +12,10 @@
 {% if request.query_params.get('discarded') == '1' %}
 {{ ui.notice('Review discarded without saving.') }}
 {% endif %}
-{% if request.query_params.get('manual_saved') == '1' %}
-{{ ui.notice('Manual policy saved.', kind='success') }}
-{% endif %}
-{% if request.query_params.get('saved') == '1' %}
-{% set saved_policy_id = request.query_params.get('policy_id') %}
-<p class="form-notice notice-success" role="status">
-  Policy saved.
-  {% if saved_policy_id %}
-  <a href="/database/policies/{{ saved_policy_id }}">Open saved policy</a>,
-  <a href="/coi/create?policy_id={{ saved_policy_id }}">Create a COI</a>,
-  or browse the
-  <a href="/database/policies">Database</a>.
-  {% else %}
-  Find it in the <a href="/database/policies">Database</a>.
-  {% endif %}
-</p>
+{% if saved_policy %}
+{% include "fragments/process_policies_saved.html" %}
+{% elif request.query_params.get('saved') == '1' or request.query_params.get('manual_saved') == '1' %}
+<p class="form-notice notice-success" role="status">Policy saved. Find it in the <a href="/database/policies">Database</a>.</p>
 {% endif %}
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">

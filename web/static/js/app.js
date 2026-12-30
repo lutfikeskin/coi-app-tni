@@ -12,7 +12,11 @@
     }
     return params.toString();
   };
+  // randomUUID is unavailable on development hosts served over HTTP.
+  const coiRequestKey = () => Array.from(crypto.getRandomValues(new Uint8Array(18)),
+    (b) => b.toString(16).padStart(2, '0')).join('');
   const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
+  const requestErrorMessage = 'The request could not be completed. Your edits remain on this page.';
   // A rejected security token only recovers with the token a fresh page load carries.
   const csrfErrorMessage = (ctx) => {
     if (ctx.response?.status !== 403) return null;
@@ -30,7 +34,7 @@
   document.body.addEventListener('input', (event) => {
     const form = event.target.form;
     if (form?.id !== 'create-coi-generate-form') return;
-    form.elements.idempotency_key.value = crypto.randomUUID();
+    form.elements.idempotency_key.value = coiRequestKey();
     clearCoiPreview();
     // Reactive controls preview once their new coverage and vehicle fields arrive.
     // A second change timer on blur can otherwise race the native download.
@@ -73,8 +77,7 @@
     if (ctx.text && !ctx.response.headers.get('content-type')?.includes('text/html')) {
       ctx.responseRejected = true;
       event.preventDefault();
-      window.TNIAnnounce?.error(csrfErrorMessage(ctx)
-        || 'The request could not be completed. Your edits remain on this page.');
+      window.TNIAnnounce?.error(csrfErrorMessage(ctx) || requestErrorMessage);
     } else if (status >= 400 && !(ctx.sourceElement?.hasAttribute(`hx-status:${status}`)
         && [409, 422].includes(status))) {
       // Suppress every swap, including out-of-band content and URL changes.
@@ -99,7 +102,7 @@
     if (['create-coi-coverage-section', 'create-coi-operations-section'].includes(section?.id)) {
       clearCoiPreview();
       const form = document.getElementById('create-coi-generate-form');
-      form.elements.idempotency_key.value = crypto.randomUUID();
+      form.elements.idempotency_key.value = coiRequestKey();
       htmx.trigger(form, 'coi-preview');
     }
     const previousVersion = event.detail.ctx.request?.body?.get('version');
@@ -435,8 +438,7 @@
     if ([409, 422].includes(status) && elt?.hasAttribute(`hx-status:${status}`)
         && ctx.response.headers.get('content-type')?.includes('text/html')) return;
     const scoped = elt instanceof Element && elt.closest('[data-error-message]');
-    announceGlobalError(scoped?.getAttribute('data-error-message') ||
-      'The request could not be completed. Your edits and selections remain on this page.');
+    announceGlobalError(scoped?.getAttribute('data-error-message') || requestErrorMessage);
   };
   document.addEventListener('htmx:response:error', announceRequestError);
   document.addEventListener('htmx:error', announceRequestError);

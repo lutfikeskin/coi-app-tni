@@ -14,8 +14,9 @@
   {% if review.available and review.unavailable_reason %}
   <p class="form-notice notice-warning" role="alert">{{ review.unavailable_reason }}</p>
   {% endif %}
-  {% if review.disposition_message %}<p class="form-notice" role="status">{{ review.disposition_message }}</p>{% endif %}
-  {% if review.policy_href %}<p class="review-saved-link"><a class="primary-button" href="{{ review.policy_href }}">Open saved policy</a></p>{% endif %}
+  {% if saved_policy %}
+  {% include "fragments/process_policies_saved.html" %}
+  {% elif review.disposition_message %}<p class="form-notice" role="status">{{ review.disposition_message }}</p>{% endif %}
 
   {% if not review.available %}
   <div class="process-queue-empty">

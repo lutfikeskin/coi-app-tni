@@ -804,24 +804,23 @@ class PolicyQueryService:
             return status_expression.notin_(("active", "future"))
         return status_expression == segment
 
-    def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
-        """Count list segments for the current search term in one grouped query."""
-        term = str(search_term or "").strip()
+    def count_policy_segments(
+        self, search_term: str = "", *, filters: PolicyFilters | None = None
+    ) -> PolicySegmentCounts:
+        """Count status segments within the same search and column filters as the ledger."""
+        base = self._filtered_policy_query(
+            PolicySearchQuery(query=search_term or "", filters=filters or PolicyFilters())
+        )
         status_expression = self._policy_status_expression().label("segment_status")
         by_status: dict[str, int] = {}
         grouped = (
-            self._database_policy_query(term)
-            .with_entities(status_expression, func.count(Policy.id))
+            base.with_entities(status_expression, func.count(Policy.id))
             .group_by(status_expression)
             .all()
         )
         for status, count in grouped:
             by_status[str(status)] = int(count)
-        expiring = (
-            self._database_policy_query(term)
-            .filter(self._policy_segment_clause("expiring"))
-            .count()
-        )
+        expiring = base.filter(self._policy_segment_clause("expiring")).count()
         total = sum(by_status.values())
         active = by_status.get("active", 0)
         future = by_status.get("future", 0)

@@ -555,7 +555,7 @@ def test_manual_policy_entry_validates_and_persists(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert saved.status_code == 303
-        assert saved.headers["location"] == "/policies/process?manual_saved=1"
+        assert saved.headers["location"].startswith("/policies/process?manual_saved=1&policy_id=")
         # A new policy asks the worker for a changed-only Bitrix sync.
         assert len(sync_requests) == 1
 
@@ -2126,7 +2126,8 @@ def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
         )
         assert saved.status_code == 303
         next_location = saved.headers["location"]
-        assert next_location.endswith("/review")
+        assert "/review?prior_saved=1&policy_id=" in next_location
+        assert "Open saved policy" in client.get(next_location).text
         next_job = _job_uuid_from_html(next_location)
         assert next_job != first_job
         assert next_job in job_uuids

@@ -13,7 +13,12 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
-from core.application.dto.policies import ASSIGNMENT_REASONS, POLICY_SORTS, PolicySearchQuery
+from core.application.dto.policies import (
+    ASSIGNMENT_REASONS,
+    POLICY_SORTS,
+    PolicyFilters,
+    PolicySearchQuery,
+)
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -69,8 +74,9 @@ router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
 _ASSIGNMENT_QUEUE_BACK_KEYS = frozenset({"query", "reason", "sort", "page"})
+_POLICY_LIST_PARAMS = frozenset({"query", "q", "policy_type", "status", "sort", "page", "group"})
 _POLICY_DETAIL_BACK_QUERY_KEYS = {
-    "/database/policies": frozenset({"query", "status", "sort", "page", "group"}),
+    "/database/policies": _POLICY_LIST_PARAMS,
     ASSIGNMENT_QUEUE_PATH: _ASSIGNMENT_QUEUE_BACK_KEYS,
 }
 
@@ -108,7 +114,10 @@ def _safe_extraction_review_back_href(path: str) -> str | None:
 def _safe_policy_detail_back_href(back: str) -> str:
     """Allow local database-list or extraction-review return URLs only."""
     default = "/database/policies"
-    parsed = urlsplit(back)
+    try:
+        parsed = urlsplit(back)
+    except ValueError:
+        return default
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return default
     review_back = _safe_extraction_review_back_href(parsed.path)
@@ -655,7 +664,6 @@ def needs_customer_assignment_group_resolve(
     )
 
 
-_POLICY_LIST_PARAMS = frozenset({"query", "status", "sort", "page", "group"})
 # "v" marks a preference stored since "relevance" became the default sort.
 _POLICY_VIEW_VERSION = "2"
 _POLICY_VIEW_PREFERENCES = {
@@ -683,6 +691,8 @@ def _remember_policy_view(request: Request, response, view) -> Response:
 def policy_list(
     request: Request,
     query: str = "",
+    q: str = "",
+    policy_type: str = "",
     status: str = "",
     sort: str = POLICY_DEFAULT_SORT,
     page: int = 1,
@@ -702,7 +712,8 @@ def policy_list(
         group = stored.get("group", group)
     try:
         search = PolicySearchQuery(
-            query=query,
+            query=query or q,
+            filters=PolicyFilters(policy_type=policy_type.strip()),
             status=status,
             sort=sort,
             page=page,
@@ -717,7 +728,7 @@ def policy_list(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session)
         result = portfolio.list_policy_summaries(search)
-        counts = portfolio.count_policy_segments(search.query)
+        counts = portfolio.count_policy_segments(search.query, filters=search.filters)
     view = present_policy_ledger(
         result,
         search,
@@ -725,7 +736,12 @@ def policy_list(
         grouped=group != "0",
         bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
     )
-    results_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    params = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if key in _POLICY_LIST_PARAMS
+    ]
+    results_url = request.url.path + (f"?{urlencode(params)}" if params else "")
     list_notice = None
     if deleted:
         cleanup_messages = {
@@ -995,6 +1011,7 @@ def policy_history(
     request: Request,
     page: int = 1,
     entry: str | None = None,
+    back: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     try:
@@ -1023,6 +1040,7 @@ def policy_history(
         result,
         policy_id=policy_id,
         selected_entry_key=selected_entry_key,
+        back_href=_safe_policy_detail_back_href(back),
     )
     if wants_fragment_response(request):
         if hx_target_id(request) == "policy-history-detail":
