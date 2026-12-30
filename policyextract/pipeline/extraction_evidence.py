@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -118,7 +118,10 @@ def _snippet(text: str, start: int, end: int) -> str:
     return re.sub(r"\s+", " ", text[left:right]).strip()[:220]
 
 
-def _extract_pages(processor) -> list[tuple[int, str]]:
+def _extract_pages(
+    processor,
+    page_index_map: Sequence[int] | None = None,
+) -> list[tuple[int, str]]:
     pages: list[tuple[int, str]] = []
     try:
         page_count = processor.get_page_count()
@@ -130,7 +133,12 @@ def _extract_pages(processor) -> list[tuple[int, str]]:
         except Exception:
             text = ""
         if isinstance(text, str) and text.strip():
-            pages.append((page_index, text))
+            original_index = (
+                int(page_index_map[page_index])
+                if page_index_map is not None and 0 <= page_index < len(page_index_map)
+                else page_index
+            )
+            pages.append((original_index, text))
     return pages
 
 
@@ -339,6 +347,7 @@ def evaluate_field_grounding(
     result: Mapping[str, Any],
     *,
     pages: list[tuple[int, str]] | None = None,
+    page_index_map: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Compute observe-only ``found``/``not_found``/``uncheckable`` grounding checks.
 
@@ -346,7 +355,7 @@ def evaluate_field_grounding(
     normalization), and insured name. Scanned PDFs with no usable native text
     yield ``uncheckable`` (never ``not_found`` and never ``BLOCK``).
     """
-    extracted_pages = _extract_pages(processor) if pages is None else pages
+    extracted_pages = _extract_pages(processor, page_index_map) if pages is None else pages
     text_available = _has_usable_native_text(extracted_pages)
     norm_pages = [
         (page_index, _normal(text), _compact_alnum(text)) for page_index, text in extracted_pages
@@ -447,7 +456,12 @@ def _repair_evidence(extraction_audit: dict) -> dict[str, list[dict[str, Any]]]:
     return evidence
 
 
-def build_field_evidence(processor, result: dict) -> dict[str, list[dict[str, Any]]]:
+def build_field_evidence(
+    processor,
+    result: dict,
+    *,
+    page_index_map: Sequence[int] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Return page evidence for exact local-text matches and attach observe-only grounding.
 
     A missing evidence item means the local text could not safely prove the
@@ -455,7 +469,7 @@ def build_field_evidence(processor, result: dict) -> dict[str, list[dict[str, An
     alter extracted policy data.
     """
     policy = result.get("policy") if isinstance(result.get("policy"), dict) else {}
-    pages = _extract_pages(processor)
+    pages = _extract_pages(processor, page_index_map)
 
     audit = result.get("extraction_audit") if isinstance(result, dict) else None
     evidence = _repair_evidence(audit if isinstance(audit, dict) else {})

@@ -55,7 +55,8 @@ def test_errors_add_no_constructor_or_code(name: str) -> None:
 
 def test_config_defaults_are_the_application_values() -> None:
     config = ExtractorConfig()
-    assert config.max_pages == 10
+    assert config.max_pages == 50
+    assert config.max_model_pages == 10
     assert config.max_file_bytes == 25 * 1024 * 1024
     assert config.pdf_sandbox_timeout_seconds == 60
     assert config.pdf_sandbox_max_memory_mb == 1024
@@ -64,6 +65,33 @@ def test_config_defaults_are_the_application_values() -> None:
     assert config.carrier_hints_path is None
     assert config.allow_unevaluated_routes is False
     assert config.reraise == ()
+
+
+def test_config_preserves_positional_argument_order() -> None:
+    config = ExtractorConfig(
+        20,
+        4096,
+        30,
+        512,
+        90,
+        8192,
+        True,
+        "/tmp/hints.yaml",
+        True,
+        (ValueError,),
+    )
+    assert config.max_pages == 20
+    assert config.max_file_bytes == 4096
+    assert config.pdf_sandbox_timeout_seconds == 30
+    assert config.pdf_sandbox_max_memory_mb == 512
+    assert config.request_timeout_seconds == 90
+    assert config.max_output_tokens == 8192
+    assert config.decision_routing is True
+    assert config.carrier_hints_path == "/tmp/hints.yaml"
+    assert config.allow_unevaluated_routes is True
+    assert config.reraise == (ValueError,)
+    assert config.max_model_pages == 10
+    assert [f.name for f in dataclasses.fields(ExtractorConfig)][-1] == "max_model_pages"
 
 
 def test_config_is_frozen() -> None:

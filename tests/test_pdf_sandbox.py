@@ -143,12 +143,12 @@ def test_unreadable_encrypted_and_long_pdfs_are_refused_as_before():
     with pytest.raises(UnsupportedMediaError, match="Encrypted PDFs are not accepted."):
         read_pdf(encrypted.getvalue())
 
-    long_pdf = _text_pdf([f"Page {index}" for index in range(11)])
-    with pytest.raises(UnsupportedMediaError, match="contains 11 pages. The maximum is 10"):
+    long_pdf = _text_pdf([f"Page {index}" for index in range(51)])
+    with pytest.raises(UnsupportedMediaError, match="contains 51 pages. The maximum is 50"):
         read_pdf(long_pdf)
     # Without a page cap (a verification lookup), only the leading pages are read.
     head = read_pdf(long_pdf, max_pages=None, text_pages=2)
-    assert head.page_count == 11
+    assert head.page_count == 51
     assert [page.text.strip() for page in head.pages] == ["Page 0", "Page 1"]
 
 

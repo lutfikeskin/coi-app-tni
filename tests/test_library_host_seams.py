@@ -470,7 +470,7 @@ def test_app_sandbox_passes_the_environment_limits_child_env_and_child_script(
 
     (first_content, first), (_, second) = calls
     assert first_content == b"%PDF-1"
-    assert first["max_pages"] == 10
+    assert first["max_pages"] == 50
     assert first["text_pages"] is None
     assert first["page_char_budget"] == 200_000
     assert (first["timeout_seconds"], first["max_memory_mb"]) == (7, 300)

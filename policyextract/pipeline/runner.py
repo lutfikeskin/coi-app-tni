@@ -2,7 +2,7 @@ import contextlib
 import copy
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from policyextract._logging import logger
 from policyextract._redaction import error_summary, short_hash
@@ -10,7 +10,7 @@ from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
 from policyextract.contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from policyextract.decision_routing import DECISION_MAX_DOCUMENT_BYTES, classify_by_decision
-from policyextract.errors import ProviderBudgetExceeded, UnsupportedMediaError
+from policyextract.errors import ExtractionError, ProviderBudgetExceeded, UnsupportedMediaError
 from policyextract.hooks import (
     NullObserver,
     ResultCache,
@@ -19,7 +19,8 @@ from policyextract.hooks import (
     UnlimitedUsageMeter,
     UsageMeter,
 )
-from policyextract.pdf.ops import PdfProcessor
+from policyextract.pdf.ops import PdfProcessor, count_pdf_pages
+from policyextract.pdf.packet_triage import slice_sandboxed_pdf, triage_packet_pages
 from policyextract.pdf.sandbox import SandboxedPdf, validate_page_count
 from policyextract.pipeline.cache_keys import extraction_result_cache_scope, result_cache_key
 from policyextract.products.product_profiles import get_product_profile
@@ -59,6 +60,7 @@ from policyextract.validation.rules import (
     validate_premium_anomaly,
     validate_product_disagreement,
     validate_scanned_document_ungrounded,
+    validate_truncated_packet,
     validate_ungrounded_critical_fields,
 )
 
@@ -100,6 +102,80 @@ from .strategy import (
 _OUTPUT_TRUNCATED_ERROR = "Extraction Output Truncated"
 _PROVIDER_REFUSED_ERROR = "Extraction Refused by Provider"
 _TARGETED_VERIFICATION_MAX_TARGETS = 12
+_REPAIR_AUDIT_PAGE_KEYS = (
+    "general_liability_text_limits",
+    "memo_cargo_reefer",
+    "memo_physical_damage",
+    "coverage_text_candidates",
+)
+
+
+def _remap_slice_page_index(slice_index: object, selected_indices: Sequence[int]) -> int | None:
+    """Translate a 0-based slice page index to its 0-based original PDF page index."""
+    if (
+        isinstance(slice_index, int)
+        and not isinstance(slice_index, bool)
+        and 0 <= slice_index < len(selected_indices)
+    ):
+        return int(selected_indices[slice_index])
+    return None
+
+
+def _remap_slice_page_number(slice_page: object, selected_indices: Sequence[int]) -> int | None:
+    """Translate a 1-based slice page number to its 1-based original PDF page number."""
+    if (
+        isinstance(slice_page, int)
+        and not isinstance(slice_page, bool)
+        and 1 <= slice_page <= len(selected_indices)
+    ):
+        return int(selected_indices[slice_page - 1]) + 1
+    return None
+
+
+def _remap_audit_page_indices(
+    result: dict,
+    selected_indices: Sequence[int],
+    *,
+    keys: Sequence[str],
+) -> None:
+    """Map 0-based ``page_index`` values inside ``extraction_audit`` lists back to original PDF."""
+    audit = result.get("extraction_audit")
+    if not isinstance(audit, dict):
+        return
+    for key in keys:
+        rows = audit.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            slice_index = row.get("page_index")
+            original_index = _remap_slice_page_index(slice_index, selected_indices)
+            if original_index is None:
+                continue
+            row["page_index"] = original_index
+            signal_id = row.get("signal_id")
+            if isinstance(signal_id, str):
+                parts = signal_id.split(":")
+                if len(parts) == 3 and parts[1] == str(slice_index):
+                    row["signal_id"] = f"{parts[0]}:{original_index}:{parts[2]}"
+
+
+def _remap_verification_page_numbers(result: dict, selected_indices: Sequence[int]) -> None:
+    """Map 1-based verifier ``page_number`` values from the sliced PDF back to original PDF."""
+    verification = result.get("verification")
+    if not isinstance(verification, dict):
+        return
+    for key in ("corrections", "target_results"):
+        rows = verification.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            mapped = _remap_slice_page_number(row.get("page_number"), selected_indices)
+            if mapped is not None:
+                row["page_number"] = mapped
 
 
 class _ProviderOutcomeAbort(Exception):
@@ -199,7 +275,14 @@ class ExtractionPipeline:
             validate_page_count(page_count, max_pages=self._config.max_pages)
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
-        cache_scope = extraction_result_cache_scope(user_policy_type, user_document_type)
+        model_page_budget = max(1, min(self._config.max_model_pages, self._config.max_pages))
+        triage = triage_packet_pages(processor, max_model_pages=model_page_budget)
+        cache_scope = extraction_result_cache_scope(
+            user_policy_type,
+            user_document_type,
+            max_model_pages=model_page_budget if triage.sliced else None,
+            selected_page_indices=triage.selected_indices if triage.sliced else None,
+        )
         ctx = ExtractionContext(
             file_bytes=file_bytes,
             file_hash=processor.get_hash(),
@@ -297,8 +380,59 @@ class ExtractionPipeline:
         uploaded_file = None
         extraction_goal = None
         try:
+            active_processor = processor
+            model_file_bytes = file_bytes
+            if triage.sliced:
+                try:
+                    model_file_bytes = processor.create_slice(
+                        list(triage.selected_indices),
+                        strict=True,
+                    )
+                    sliced_page_count = count_pdf_pages(model_file_bytes)
+                    if (
+                        sliced_page_count != len(triage.selected_indices)
+                        or sliced_page_count > model_page_budget
+                    ):
+                        raise ExtractionError(
+                            "Sliced PDF page count does not match model page budget."
+                        )
+                except self._reraise:
+                    raise
+                except Exception as exc:
+                    self._record_run_step(
+                        ctx,
+                        "packet_triage",
+                        "failed",
+                        metadata={"error_class": type(exc).__name__},
+                    )
+                    if isinstance(exc, ExtractionError):
+                        raise
+                    raise ExtractionError(
+                        "Failed to slice PDF packet to model page budget."
+                    ) from exc
+                ctx.file_bytes = model_file_bytes
+                raw_doc = getattr(processor, "_document", None)
+                sliced_doc = (
+                    slice_sandboxed_pdf(raw_doc, triage.selected_indices)
+                    if isinstance(raw_doc, SandboxedPdf)
+                    else None
+                )
+                active_processor = PdfProcessor(
+                    model_file_bytes,
+                    document=sliced_doc,
+                    config=self._config,
+                )
+                triage_meta = triage.audit_metadata()
+                ctx.usage_metadata["packet_triage"] = triage_meta
+                self._record_run_step(
+                    ctx,
+                    "packet_triage",
+                    "success",
+                    metadata=triage_meta,
+                )
+
             context_started = time.perf_counter()
-            uploaded_file = self._upload_document(file_bytes, status_callback)
+            uploaded_file = self._upload_document(model_file_bytes, status_callback)
             self._record_run_step(
                 ctx,
                 "gemini_context",
@@ -308,8 +442,8 @@ class ExtractionPipeline:
             if (
                 routing_needs_llm_classifier(
                     user_policy_type,
-                    infer_document_type_hint(processor),
-                    infer_policy_type_hint(processor),
+                    infer_document_type_hint(active_processor),
+                    infer_policy_type_hint(active_processor),
                     user_document_type,
                 )
                 and status_callback
@@ -318,7 +452,7 @@ class ExtractionPipeline:
 
             routing_started = time.perf_counter()
             decision = resolve_routing(
-                processor=processor,
+                processor=active_processor,
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
                 classify_fn=lambda: self._classify(ctx, uploaded_file),
@@ -347,7 +481,7 @@ class ExtractionPipeline:
                 outcome = non_extractable_outcome(
                     self._observer,
                     ctx,
-                    processor,
+                    active_processor,
                     started_at,
                 )
                 self._finish_run(
@@ -376,7 +510,7 @@ class ExtractionPipeline:
             )
             carrier_ctx = build_carrier_context(
                 self.kb,
-                early_text_lower=processor.early_page_text_lower(),
+                early_text_lower=active_processor.early_page_text_lower(),
                 doc_type=ctx.classification.get("document_type", "unknown"),
                 policy_type=decision.scoped_policy_type or ctx.policy_type,
                 extraction_goal=extraction_goal,
@@ -491,7 +625,7 @@ class ExtractionPipeline:
                     strategy_decision.signals.file_valid
                     and strategy_decision.signals.document_kind_hint == "scanned"
                 ):
-                    early_text = processor.early_page_text_lower()
+                    early_text = active_processor.early_page_text_lower()
                     if (
                         not isinstance(early_text, str) or not early_text.strip()
                     ) and "grounding_uncheckable_no_text" not in schema_flags:
@@ -509,7 +643,14 @@ class ExtractionPipeline:
                     final_result["product_data"] = copy.deepcopy(dict(product_data))
             else:
                 assembly_started = time.perf_counter()
-                final_result = assemble_extraction_result(ctx, processor)
+                final_result = assemble_extraction_result(ctx, active_processor)
+                if triage.sliced:
+                    final_result["page_dimensions"] = processor.get_dimensions()
+                    _remap_audit_page_indices(
+                        final_result,
+                        triage.selected_indices,
+                        keys=_REPAIR_AUDIT_PAGE_KEYS,
+                    )
                 self._record_run_step(
                     ctx,
                     "assembly",
@@ -523,7 +664,7 @@ class ExtractionPipeline:
                         or decision.scoped_policy_type
                     )
                     coverage_text_signals = collect_coverage_text_signals(
-                        processor,
+                        active_processor,
                         final_policy_type,
                     )
                     ctx.usage_metadata["coverage_text_signal_count"] = len(coverage_text_signals)
@@ -535,10 +676,28 @@ class ExtractionPipeline:
                         final_result.setdefault("extraction_audit", {})["coverage_signal_audit"] = (
                             signal_warnings
                         )
-                final_result["field_evidence"] = build_field_evidence(processor, final_result)
+                if triage.sliced:
+                    final_result["field_evidence"] = build_field_evidence(
+                        active_processor,
+                        final_result,
+                        page_index_map=triage.selected_indices,
+                    )
+                else:
+                    final_result["field_evidence"] = build_field_evidence(
+                        active_processor, final_result
+                    )
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
+
+            if triage.sliced and isinstance(final_result, dict):
+                triage_audit = final_result.setdefault("extraction_audit", {})
+                if isinstance(triage_audit, dict):
+                    triage_audit["packet_triage"] = copy.deepcopy(triage.audit_metadata())
+                    quality_flags = list(triage_audit.get("quality_flags") or [])
+                    if "packet_pages_omitted" not in quality_flags:
+                        quality_flags.append("packet_pages_omitted")
+                    triage_audit["quality_flags"] = quality_flags
 
             if unexpected_finish_reason is not None:
                 final_result.setdefault("extraction_audit", {})["provider_finish_reason"] = (
@@ -570,9 +729,16 @@ class ExtractionPipeline:
                 ctx,
                 profile,
                 initial_validation,
-                page_count=page_count,
+                page_count=len(triage.selected_indices) if triage.sliced else page_count,
                 uploaded_file=uploaded_file,
             )
+            if triage.sliced and isinstance(final_result, dict):
+                _remap_audit_page_indices(
+                    final_result,
+                    triage.selected_indices,
+                    keys=("coverage_signal_audit",),
+                )
+                _remap_verification_page_numbers(final_result, triage.selected_indices)
 
             # Record the product a later cache read resolves (the same
             # resolution as the hit path): an unscoped run of a classified
@@ -974,6 +1140,7 @@ class ExtractionPipeline:
             validate_coverage_signal_omissions(final_result, findings)
             validate_premium_anomaly(final_result, findings)
             validate_scanned_document_ungrounded(final_result, findings)
+            validate_truncated_packet(final_result, findings)
             cls = final_result.get("classification")
             cls_map = cls if isinstance(cls, dict) else {}
             doc = str(cls_map.get("document_type") or "").strip().lower()

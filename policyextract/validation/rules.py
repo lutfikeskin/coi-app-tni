@@ -109,6 +109,7 @@ COVERAGE_SIGNAL_OMISSION = (
 )
 PREMIUM_ANOMALY = "Extracted policy premium falls outside expected per-vehicle bounds; verify against the document."
 SCANNED_DOCUMENT_UNGROUNDED = "Document lacks usable native text for automatic field grounding; review extracted values against the PDF."
+TRUNCATED_PACKET_REVIEW = "PDF exceeded the automatic extraction page budget; omitted pages require review against the full document."
 
 NULLISH_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
 _DECLARATIONS_DOCUMENT_TYPES = frozenset({"declarations_page", "renewal_declarations"})
@@ -1192,6 +1193,25 @@ def validate_scanned_document_ungrounded(
         )
 
 
+def validate_truncated_packet(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
+    """Flag packets where pages were omitted by model-budget slicing so they cannot silently PASS."""
+    audit = as_dict(result.get("extraction_audit"))
+    quality_flags = as_list(audit.get("quality_flags"))
+    triage = as_dict(audit.get("packet_triage"))
+    omitted = triage.get("omitted_page_count")
+    has_omitted = isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0
+    if has_omitted or "packet_pages_omitted" in quality_flags:
+        findings.append(
+            finding(
+                "TRUNCATED_PACKET_REVIEW",
+                "extraction_audit.packet_triage",
+                "document[0]",
+                TRUNCATED_PACKET_REVIEW,
+                severity="WARNING",
+            )
+        )
+
+
 def validate_multiple_policies(
     result: Mapping[str, Any],
     context: Any,
@@ -1371,6 +1391,7 @@ def validate_with_rules(
     validate_coverage_signal_omissions(result, findings)
     validate_premium_anomaly(result, findings)
     validate_scanned_document_ungrounded(result, findings)
+    validate_truncated_packet(result, findings)
     validate_pipeline_audit_findings(result, context, findings)
     validate_malformed_rows(result, findings)
     return ValidationResult(tuple(findings))
@@ -1396,6 +1417,7 @@ __all__ = [
     "REQUIRED_POLICY_DOCUMENTS",
     "SCANNED_DOCUMENT_UNGROUNDED",
     "SYNTHETIC_VIN",
+    "TRUNCATED_PACKET_REVIEW",
     "UNGROUNDED_CRITICAL_FIELD",
     "UNMAPPED_REJECTION_REASON",
     "VERIFICATION_INCOMPLETE",
@@ -1424,6 +1446,7 @@ __all__ = [
     "validate_product_disagreement",
     "validate_required_fields",
     "validate_scanned_document_ungrounded",
+    "validate_truncated_packet",
     "validate_ungrounded_critical_fields",
     "validate_vehicle_references",
     "validate_vehicles",

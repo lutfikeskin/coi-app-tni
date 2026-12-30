@@ -138,9 +138,9 @@ def test_bare_runner_matches_the_frozen_replay(bare_env, case_id) -> None:
 # configured timeout and memory cap.
 
 PAGE_LIMIT_CASE = "hinted_commercial_auto_dec"
-ELEVEN_PAGES = 11
-ELEVEN_PAGE_REFUSAL = (
-    "This PDF contains 11 pages. The maximum is 10 pages. Please upload the "
+OVER_DEFAULT_PAGES = 51
+OVER_DEFAULT_REFUSAL = (
+    "This PDF contains 51 pages. The maximum is 50 pages. Please upload the "
     "declarations and relevant coverage schedules, including any endorsements that "
     "change the limits."
 )
@@ -174,12 +174,14 @@ def _run_case(pdf: bytes, provider: ReplayProvider, config: ExtractorConfig | No
     )
 
 
-def test_bare_runner_reads_an_eleven_page_pdf_when_the_config_allows_twenty(bare_env) -> None:
-    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, ELEVEN_PAGES)
-    assert len(pypdf.PdfReader(io.BytesIO(pdf)).pages) == ELEVEN_PAGES
+def test_bare_runner_reads_an_over_default_pdf_when_the_config_allows_more(bare_env) -> None:
+    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, OVER_DEFAULT_PAGES)
+    assert len(pypdf.PdfReader(io.BytesIO(pdf)).pages) == OVER_DEFAULT_PAGES
     provider = _case_provider(PAGE_LIMIT_CASE)
 
-    data, _usage, error = _run_case(pdf, provider, ExtractorConfig(max_pages=20))
+    data, _usage, error = _run_case(
+        pdf, provider, ExtractorConfig(max_pages=60, max_model_pages=60)
+    )
 
     assert error is None
     assert data is not None
@@ -188,15 +190,15 @@ def test_bare_runner_reads_an_eleven_page_pdf_when_the_config_allows_twenty(bare
     assert provider.unused_responses() == {}
 
 
-def test_bare_runner_refuses_an_eleven_page_pdf_with_the_default_config(bare_env) -> None:
-    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, ELEVEN_PAGES)
+def test_bare_runner_refuses_an_over_default_pdf_with_the_default_config(bare_env) -> None:
+    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, OVER_DEFAULT_PAGES)
     provider = _case_provider(PAGE_LIMIT_CASE)
 
     data, usage, error = _run_case(pdf, provider, None)
 
     assert data is None
     assert usage == {"source": "error", "cost": 0}
-    assert error == ELEVEN_PAGE_REFUSAL
+    assert error == OVER_DEFAULT_REFUSAL
     assert provider.uploaded == []
     assert provider.requests == []
 
@@ -220,7 +222,7 @@ def test_bare_runner_gives_the_sandbox_the_configured_limits(bare_env, monkeypat
     config = ExtractorConfig(
         max_pages=20, pdf_sandbox_timeout_seconds=45, pdf_sandbox_max_memory_mb=512
     )
-    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, ELEVEN_PAGES)
+    pdf = _padded_case_pdf(PAGE_LIMIT_CASE, 11)
 
     _data, _usage, error = _run_case(pdf, _case_provider(PAGE_LIMIT_CASE), config)
 

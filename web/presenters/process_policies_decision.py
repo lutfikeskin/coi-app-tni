@@ -106,6 +106,9 @@ SYSTEM_REASON_LABELS: dict[str, str] = {
     "SCANNED_DOCUMENT_UNGROUNDED": (
         "Document has no usable native text layer for automatic grounding; review all extracted fields against the PDF."
     ),
+    "TRUNCATED_PACKET_REVIEW": (
+        "This PDF exceeded the automatic page budget; omitted pages were excluded and must be reviewed against the full PDF."
+    ),
 }
 
 

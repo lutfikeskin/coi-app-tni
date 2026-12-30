@@ -11,7 +11,8 @@ from core.application.artifact_storage import ArtifactStore, StoredArtifact
 from core.application.errors import PayloadTooLargeError, UnsupportedMediaError
 
 DEFAULT_MAX_PDF_BYTES = 25 * 1024 * 1024
-DEFAULT_MAX_PDF_PAGES = 10
+DEFAULT_MAX_PDF_PAGES = 50
+DEFAULT_MAX_MODEL_PAGES = 10
 PDF_MAGIC = b"%PDF"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 

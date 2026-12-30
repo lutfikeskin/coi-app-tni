@@ -386,7 +386,7 @@ def test_processor_reads_with_the_limits_of_its_config(monkeypatch) -> None:
         (
             b"%PDF-default",
             {
-                "max_pages": 10,
+                "max_pages": 50,
                 "page_char_budget": EXTRACTED_TEXT_CHAR_BUDGET,
                 "timeout_seconds": 60,
                 "max_memory_mb": 1024,
@@ -404,11 +404,11 @@ def test_processor_reads_with_the_limits_of_its_config(monkeypatch) -> None:
     ]
 
 
-def test_processor_accepts_an_eleven_page_pdf_only_under_a_larger_page_cap() -> None:
-    eleven = _blank_pdf(11)
+def test_processor_accepts_an_over_cap_pdf_only_under_a_larger_page_cap() -> None:
+    over_default = _blank_pdf(51)
     with pytest.raises(errors.PageLimitExceeded):
-        PdfProcessor(eleven).get_page_count()
-    assert PdfProcessor(eleven, config=ExtractorConfig(max_pages=20)).get_page_count() == 11
+        PdfProcessor(over_default).get_page_count()
+    assert PdfProcessor(over_default, config=ExtractorConfig(max_pages=60)).get_page_count() == 51
 
 
 # --- errors ------------------------------------------------------------------------
@@ -426,9 +426,9 @@ def test_refusals_raise_library_errors_with_the_application_messages() -> None:
     assert str(encrypted.value) == "Encrypted PDFs are not accepted."
 
     with pytest.raises(errors.PageLimitExceeded) as too_long:
-        read_pdf(_blank_pdf(11))
+        read_pdf(_blank_pdf(51))
     assert str(too_long.value) == (
-        "This PDF contains 11 pages. The maximum is 10 pages. Please upload the "
+        "This PDF contains 51 pages. The maximum is 50 pages. Please upload the "
         "declarations and relevant coverage schedules, including any endorsements that "
         "change the limits."
     )
@@ -531,7 +531,7 @@ def test_limits_and_child_environment_come_only_from_arguments(monkeypatch) -> N
     assert default_argv[:3] == [sys.executable, "-I", "-B"]
     assert default_argv[3] == str(CHILD)
     assert json.loads(default_argv[4]) == {
-        "max_pages": 10,
+        "max_pages": 50,
         "text_pages": None,
         "page_chars": 200_000,
         "cpu_seconds": 60,

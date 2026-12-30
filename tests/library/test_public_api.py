@@ -49,7 +49,7 @@ LIBRARY_ROOT = Path(policyextract.__file__).resolve().parent
 REPO_ROOT = LIBRARY_ROOT.parent
 SCHEMA_PATH = LIBRARY_ROOT / "resources" / "result.schema.json"
 PAGE_LIMIT_ERROR = (
-    "This PDF contains 11 pages. The maximum is 10 pages. Please upload the "
+    "This PDF contains 51 pages. The maximum is 50 pages. Please upload the "
     "declarations and relevant coverage schedules, including any endorsements that "
     "change the limits."
 )
@@ -740,7 +740,7 @@ def test_an_encrypted_pdf_raises_unsupported_media() -> None:
 
 def test_an_over_long_pdf_raises_page_limit_exceeded() -> None:
     writer = pypdf.PdfWriter(clone_from=pypdf.PdfReader(io.BytesIO(build_text_pdf(["x"]))))
-    for _ in range(10):
+    for _ in range(50):
         writer.add_blank_page(width=612, height=792)
     out = io.BytesIO()
     writer.write(out)
