@@ -1,3 +1,4 @@
+import pytest
 from fixtures.memo_cgl_collapsed_text import (
     KIMPHO_MEMO_CGL_COLLAPSED_PAGE,
     MEMO_CGL_COLLAPSED_PAGE,
@@ -205,6 +206,38 @@ def test_gl_flat_limits_parses_limits_without_dollar_signs():
     assert limits["gl_med_exp_limit"] == "$5,000"
 
 
+def test_gl_flat_limits_preserve_labeled_monetary_suffixes():
+    processor = StubPdfProcessor(
+        [
+            "Commercial General Liability Declarations\n"
+            "Each Occurrence Limit $1.5M General Aggregate Limit 2M\n"
+            "Products/Completed Operations Aggregate 1B\n"
+            "Personal & Advertising Injury Limit $1M\n"
+            "Damage to Premises Rented to You Limit $100K\n"
+            "Medical Expense Limit $5K"
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_personal_adv_limit"] == "$1,000,000"
+    assert limits["gl_fire_damage_limit"] == "$100,000"
+    assert limits["gl_med_exp_limit"] == "$5,000"
+    assert limits["gl_occurrence_limit"] == "$1,500,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert limits["gl_products_completed_operations_aggregate"] == "$1,000,000,000"
+
+
+@pytest.mark.parametrize("label", ["Each Occurrence Limit", "Each Occurrence / General Aggregate"])
+def test_gl_flat_limits_preserve_both_labeled_slash_amounts(label):
+    processor = StubPdfProcessor([f"Commercial General Liability Declarations\n{label} $1M/$2M"])
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+
+
 def test_gl_flat_limits_ignores_policy_period_dates_and_extracts_real_limits():
     with_limits = StubPdfProcessor(
         [
@@ -227,9 +260,10 @@ def test_gl_flat_limits_ignores_policy_period_dates_and_extracts_real_limits():
             "\n".join(
                 [
                     "Commercial General Liability Declarations",
+                    "Each Occurrence Limit",
                     "Policy Period: 01/01/2026 to 01/01/2027",
                     "Effective Date: 01/01/26 Expiration Date: 01/01/27",
-                    "Form CG 00 01 04/13",
+                    "General Aggregate Limit Form CG 00 01 04/13 M Class Code 91580",
                 ]
             )
         ]

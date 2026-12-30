@@ -19,6 +19,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core import business_time
@@ -356,6 +357,74 @@ def test_review_gl_details_ui_edit_round_trip_and_policy_detail_rendering(
         assert "91580" in detail_html
         assert "No vehicles recorded." not in detail_html
         assert "No drivers recorded." not in detail_html
+
+
+@pytest.mark.parametrize("endpoint", ["review/draft", "save"])
+@pytest.mark.parametrize(
+    ("amount", "retro_date", "error"),
+    [
+        ("$5,ooo", "2020-01-01", "Enter a non-negative whole dollar amount."),
+        ("$5,000", "x" * 501, "Limit is 500 characters."),
+    ],
+    ids=["invalid-deductible", "invalid-retro-date"],
+)
+def test_review_gl_details_preserved_on_validation_error(
+    monkeypatch, tmp_path: Path, endpoint, amount, retro_date, error
+):
+    db_path = tmp_path / "gl_validation.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="gl-validation")
+    _execute_with_payload(engine, store, job_uuid, _gl_extracted_payload())
+
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        token = _state_token(client.get(f"{path}/review").text)
+        inputs = {
+            "retroactive_date": retro_date,
+            "aggregate_applies_other_text": "Per contract",
+            "deductible_or_sir_amount": amount,
+            "endorsement_form_numbers": "CG 24 04; CG 25 04",
+        }
+        choices = {
+            "coverage_trigger": "claims_made",
+            "aggregate_applies_per": "other",
+            "deductible_or_sir_type": "sir",
+            "deductible_or_sir_basis": "per_claim",
+        }
+        response = client.post(
+            f"{path}/{endpoint}",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_state_token": token,
+                "idempotency_key": "gl-invalid",
+                "gl_details_present": "1",
+                **{f"gl_details.{k}": v for k, v in (inputs | choices).items()},
+                "gl_details.endorsement_waiver_of_subrogation": "1",
+                "gl_details.endorsement_per_location_aggregate": "1",
+            },
+            follow_redirects=False,
+        )
+
+        html = response.text
+        assert error in html
+        for field, value in inputs.items():
+            assert f'name="gl_details.{field}" value="{value}"' in html
+        for field, value in choices.items():
+            select = html.split(f'name="gl_details.{field}"', 1)[1].split("</select>", 1)[0]
+            assert f'value="{value}" selected' in select
+        assert 'name="gl_details.endorsement_waiver_of_subrogation" value="1" checked' in html
+        assert 'name="gl_details.endorsement_per_location_aggregate" value="1" checked' in html
+        assert 'name="gl_details.endorsement_per_project_aggregate" value="1" checked' not in html
+        assert response.status_code == 422
+        reloaded = client.get(f"{path}/review").text
+        assert 'name="gl_details.deductible_or_sir_amount" value="1000"' in reloaded
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
 
 
 def test_policy_detail_hides_gl_card_on_auto_and_shows_collapsible_vehicles_on_gl_when_non_empty(

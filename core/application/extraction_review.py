@@ -354,10 +354,17 @@ def collection_editor_kwargs(overrides: ReviewCollectionOverrides | None) -> dic
     return result
 
 
-_GL_TRIGGER_VALUES = frozenset({"occurrence", "claims_made", "unknown"})
-_GL_AGGREGATE_PER_VALUES = frozenset({"policy", "project", "location", "other", "unknown"})
-_GL_DEDUCTIBLE_TYPE_VALUES = frozenset({"deductible", "sir", "none", "unknown"})
-_GL_DEDUCTIBLE_BASIS_VALUES = frozenset({"per_occurrence", "per_claim", "unknown"})
+INVALID_GL_DETAILS_ERROR_CODE = "validation.invalid_gl_details"
+_GL_CHOICES = {
+    "coverage_trigger": ({"occurrence", "claims_made", "unknown"}, "coverage trigger"),
+    "aggregate_applies_per": (
+        {"policy", "project", "location", "other", "unknown"},
+        "aggregate basis",
+    ),
+    "deductible_or_sir_type": ({"deductible", "sir", "none", "unknown"}, "deductible/SIR type"),
+    "deductible_or_sir_basis": ({"per_occurrence", "per_claim", "unknown"}, "deductible/SIR basis"),
+}
+_GL_TEXT_FIELDS = ("retroactive_date", "aggregate_applies_other_text")
 _GL_ENDORSEMENT_FLAG_KEYS = (
     "additional_insured_ongoing_ops",
     "additional_insured_completed_ops",
@@ -368,94 +375,79 @@ _GL_ENDORSEMENT_FLAG_KEYS = (
 )
 
 
-def parse_review_gl_details_form(form: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Parse editable General Liability detail controls into ``product_extensions`` overrides."""
+def submitted_review_gl_details(form: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Keep editable GL values for redisplay, including invalid input and cleared fields."""
     if str(form.get("gl_details_present") or "").strip() != "1":
         return None
+
+    def value(field: str) -> str:
+        return str(form.get(f"gl_details.{field}") or "").strip()
+
+    submitted: dict[str, Any] = {
+        f"general_liability.{field}": value(field) or None
+        for field in (*_GL_CHOICES, *_GL_TEXT_FIELDS, "deductible_or_sir_amount")
+    }
+    submitted["general_liability.endorsements"] = {
+        **{
+            flag: value(f"endorsement_{flag}").lower() in {"1", "true", "on", "yes"}
+            for flag in _GL_ENDORSEMENT_FLAG_KEYS
+        },
+        "form_numbers": value("endorsement_form_numbers"),
+    }
+    return submitted
+
+
+def validate_review_gl_details(submitted: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Return normalized GL overrides for persistence without changing the submitted values."""
+    if submitted is None:
+        return None
+    overrides = dict(submitted)
     field_errors: list[FieldError] = []
+    for field, (allowed, label) in _GL_CHOICES.items():
+        key = f"general_liability.{field}"
+        choice = (submitted[key] or "").lower()
+        if choice and choice not in allowed:
+            field_errors.append(FieldError(f"gl_details.{field}", f"Choose a valid {label}."))
+        overrides[key] = choice or None
 
-    def _choice(field: str, allowed: frozenset[str], label: str) -> str | None:
-        raw = str(form.get(f"gl_details.{field}") or "").strip().lower()
-        if not raw:
-            return None
-        if raw not in allowed:
+    endorsements = submitted["general_liability.endorsements"]
+    raw_forms = endorsements["form_numbers"]
+    text_fields = {field: submitted[f"general_liability.{field}"] for field in _GL_TEXT_FIELDS}
+    text_fields["endorsement_form_numbers"] = raw_forms
+    for field, raw in text_fields.items():
+        if raw and len(raw) > _MAX_OVERRIDE_CHARS:
             field_errors.append(
-                FieldError(f"gl_details.{field}", f"Choose a valid {label.lower()}.")
+                FieldError(f"gl_details.{field}", f"Limit is {_MAX_OVERRIDE_CHARS} characters.")
             )
-            return None
-        return raw
 
-    trigger = _choice("coverage_trigger", _GL_TRIGGER_VALUES, "coverage trigger")
-    aggregate_per = _choice("aggregate_applies_per", _GL_AGGREGATE_PER_VALUES, "aggregate basis")
-    ded_type = _choice("deductible_or_sir_type", _GL_DEDUCTIBLE_TYPE_VALUES, "deductible/SIR type")
-    ded_basis = _choice(
-        "deductible_or_sir_basis", _GL_DEDUCTIBLE_BASIS_VALUES, "deductible/SIR basis"
-    )
-
-    retro_raw = str(form.get("gl_details.retroactive_date") or "").strip()
-    if len(retro_raw) > _MAX_OVERRIDE_CHARS:
-        field_errors.append(
-            FieldError("gl_details.retroactive_date", f"Limit is {_MAX_OVERRIDE_CHARS} characters.")
-        )
-    retro_date = retro_raw or None
-
-    agg_other_raw = str(form.get("gl_details.aggregate_applies_other_text") or "").strip()
-    if len(agg_other_raw) > _MAX_OVERRIDE_CHARS:
-        field_errors.append(
-            FieldError(
-                "gl_details.aggregate_applies_other_text",
-                f"Limit is {_MAX_OVERRIDE_CHARS} characters.",
-            )
-        )
-    agg_other_text = agg_other_raw or None
-
-    ded_amount_raw = str(form.get("gl_details.deductible_or_sir_amount") or "").strip()
-    ded_amount: int | None = None
-    if ded_amount_raw:
-        cleaned_digits = ded_amount_raw.replace("$", "").replace(",", "").strip()
-        if cleaned_digits.isdigit():
-            ded_amount = int(cleaned_digits)
-        else:
+    amount = submitted["general_liability.deductible_or_sir_amount"]
+    if amount:
+        digits = amount.replace("$", "").replace(",", "").strip()
+        try:
+            parsed_amount = int(digits) if digits.isdecimal() else None
+        except ValueError:
+            parsed_amount = None
+        if parsed_amount is None:
             field_errors.append(
                 FieldError(
                     "gl_details.deductible_or_sir_amount",
                     "Enter a non-negative whole dollar amount.",
                 )
             )
-
-    endorsements: dict[str, Any] = {}
-    for flag in _GL_ENDORSEMENT_FLAG_KEYS:
-        val = str(form.get(f"gl_details.endorsement_{flag}") or "").strip().lower()
-        endorsements[flag] = val in {"1", "true", "on", "yes"}
-    raw_forms = str(form.get("gl_details.endorsement_form_numbers") or "").strip()
-    if len(raw_forms) > _MAX_OVERRIDE_CHARS:
-        field_errors.append(
-            FieldError(
-                "gl_details.endorsement_form_numbers",
-                f"Limit is {_MAX_OVERRIDE_CHARS} characters.",
-            )
-        )
-    form_numbers = [
-        item.strip() for item in re.split(r"[,;\n]+", raw_forms) if item and item.strip()
-    ]
-    endorsements["form_numbers"] = form_numbers
+        overrides["general_liability.deductible_or_sir_amount"] = parsed_amount
 
     if field_errors:
         raise ApplicationValidationError(
             "Correct the General Liability details before saving.",
-            field_errors=tuple(field_errors),
+            error_code=INVALID_GL_DETAILS_ERROR_CODE,
+            field_errors=field_errors,
         )
 
-    return {
-        "general_liability.coverage_trigger": trigger,
-        "general_liability.retroactive_date": retro_date,
-        "general_liability.aggregate_applies_per": aggregate_per,
-        "general_liability.aggregate_applies_other_text": agg_other_text,
-        "general_liability.deductible_or_sir_type": ded_type,
-        "general_liability.deductible_or_sir_amount": ded_amount,
-        "general_liability.deductible_or_sir_basis": ded_basis,
-        "general_liability.endorsements": endorsements,
+    overrides["general_liability.endorsements"] = {
+        **endorsements,
+        "form_numbers": [item.strip() for item in re.split(r"[,;\n]+", raw_forms) if item.strip()],
     }
+    return overrides
 
 
 def apply_product_extension_overrides(

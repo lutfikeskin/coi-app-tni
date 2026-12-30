@@ -150,12 +150,21 @@ def _record_limit(
     )
 
 
-_LIMIT_AMOUNT_RE = re.compile(
+# Both labeled limits and slash pairs need a dollar sign, grouped thousands
+# or a scale suffix. Bare digits can be dates, form numbers or class codes.
+_GL_MONEY_TOKEN = (
     r"(?:"
-    r"\$\s*([0-9][0-9,]*(?:\.\d{2})?)"
-    r"|"
-    r"(?<![A-Za-z0-9$/.-])([1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.\d{2})?)(?![A-Za-z0-9/.-])"
+    r"\$\s*[0-9][0-9,]*(?:\.\d+)?(?:\s*[kmb])?"
+    r"|[0-9][0-9,]*(?:\.\d+)?\s*[kmb]"
+    r"|[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.\d+)?"
     r")"
+)
+_LIMIT_AMOUNT_RE = re.compile(
+    # Collapsed memo columns can place a dollar sign directly after another amount.
+    # Accept a bare amount after a slash only as the second half of a money pair.
+    rf"(?:(?=\$)|(?<![A-Za-z0-9$/.-]))({_GL_MONEY_TOKEN})"
+    rf"(?:\s*/\s*({_GL_MONEY_TOKEN}))?(?![A-Za-z0-9]|[.,]\d)",
+    flags=re.IGNORECASE,
 )
 _EXCLUDED_OR_NON_NUMERIC_RE = re.compile(
     r"^\s*(?:[:\-–—]\s*)?(?:"
@@ -193,10 +202,10 @@ def _truncate_at_stop(text: str) -> str:
 def _all_limit_amounts(text: str) -> list[int]:
     values: list[int] = []
     for match in _LIMIT_AMOUNT_RE.finditer(text or ""):
-        raw = match.group(1) or match.group(2)
-        amount = coerce_limit_int(raw)
-        if amount is not None:
-            values.append(amount)
+        for raw in match.groups():
+            amount = coerce_limit_int(raw)
+            if amount is not None:
+                values.append(amount)
     return values
 
 
@@ -278,17 +287,8 @@ def _extract_labeled_limits(
         )
 
 
-_GL_SLASH_TOKEN = (
-    r"(?:"
-    r"\$\s*[0-9][0-9,]*(?:\.\d+)?\s*[kmb]?"
-    r"|"
-    r"[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.\d+)?"
-    r"|"
-    r"[0-9][0-9,]*(?:\.\d+)?\s*[kmb]"
-    r")"
-)
 _GL_SLASH_LIMIT_RE = re.compile(
-    rf"(?<![A-Za-z0-9/.-])({_GL_SLASH_TOKEN})\s*/\s*({_GL_SLASH_TOKEN})(?![A-Za-z0-9/.-])",
+    rf"(?<![A-Za-z0-9/.-])({_GL_MONEY_TOKEN})\s*/\s*({_GL_MONEY_TOKEN})(?![A-Za-z0-9/.-])",
     flags=re.IGNORECASE,
 )
 _MIN_GL_SLASH_LIMIT = 10_000
