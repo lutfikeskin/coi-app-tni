@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
 from core.application.dto.coi import CoiPolicyContext
@@ -72,6 +72,21 @@ def present_search_results(
     )
 
 
+def _sanitize_policy_for_form(policy: CoiPolicyContext | None) -> CoiPolicyContext | None:
+    if policy is None:
+        return None
+    return replace(
+        policy,
+        insured_name=policy.insured_name or "",
+        carrier_name=policy.carrier_name or "",
+        naic_number=policy.naic_number or "",
+        insured_address=policy.insured_address or "",
+        insured_city=policy.insured_city or "",
+        insured_state_code=policy.insured_state_code or "",
+        insured_zip=policy.insured_zip or "",
+    )
+
+
 def present_no_loss(
     *,
     search_query: str,
@@ -88,7 +103,7 @@ def present_no_loss(
         search_query=search_query,
         search_total=max(search_total, len(search_items)),
         selected_policy_id=selected_policy_id,
-        policy=policy,
+        policy=_sanitize_policy_for_form(policy),
         search_results=present_search_results(
             search_items,
             select_action="/no-loss/create/select-policy",

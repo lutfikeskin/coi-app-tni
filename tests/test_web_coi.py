@@ -252,13 +252,12 @@ def test_create_coi_shell_replaces_placeholder(monkeypatch, tmp_path):
         assert 'value="Acme Logistics"' in single_coverage.text
         assert "Coverages to Include" in single_coverage.text
         assert "General Liability" in single_coverage.text
+        assert "Not extracted for this policy." in single_coverage.text
         # Vehicles picker is Lienholder-only (matches Streamlit).
         assert 'id="create-coi-lienholder-vehicles"' in single_coverage.text
         assert "Vehicles covered by Loss Payee clause" not in single_coverage.text
         assert 'name="vehicle_id"' not in single_coverage.text
         assert "Vehicle selection for Lienholder remains in Streamlit" not in single_coverage.text
-        assert "Custom" in single_coverage.text
-        assert 'name="gl_occurrence_limit"' in single_coverage.text
         assert 'type="radio"' in single_coverage.text
         assert "Additional Insured" in single_coverage.text
         assert 'type="range"' in single_coverage.text
@@ -1929,10 +1928,8 @@ def test_create_coi_coverage_not_extracted_warnings(monkeypatch, tmp_path):
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
-        # This seeded policy has no cargo/reefer limits, and its GL/Auto liability
-        # booleans default True at the model level (Policy.has_general_liability /
-        # has_auto_liability default=True), so only Cargo/Reefer show "not extracted"
-        # hints when their toggle is off.
+        # This seeded policy has no extracted coverage rows, so unextracted
+        # coverages default off and show "Not extracted for this policy." hints.
         baseline = client.get(
             f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
         )

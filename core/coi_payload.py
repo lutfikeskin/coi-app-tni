@@ -59,6 +59,8 @@ class COIService:
             "non_trucking_liability_label": limit_fields["non_trucking_liability_label"],
             "general_liability_limit": limit_fields["general_liability_limit"],
             "gl_occurrence_limit": limit_fields["gl_occurrence_limit"],
+            "gl_general_aggregate": limit_fields["gl_general_aggregate"],
+            "gl_products_aggregate": limit_fields["gl_products_completed_operations_aggregate"],
             "cargo_limit": limit_fields["cargo_limit"],
             "cargo_deductible": limit_fields["cargo_deductible"],
             "reefer_limit": limit_fields["reefer_limit"],

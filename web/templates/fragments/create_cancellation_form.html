@@ -15,30 +15,30 @@
       <div class="coi-field-grid">
         <label for="cancellation-insured-name">Insured Name
           <input id="cancellation-insured-name" type="text" name="insured_name"
-            value="{{ cancellation.policy.insured_name }}">
+            value="{{ cancellation.policy.insured_name or '' }}">
         </label>
         <label for="cancellation-insured-state">State
           <input id="cancellation-insured-state" type="text" name="insured_state_code"
-            value="{{ cancellation.policy.insured_state_code }}" maxlength="2">
+            value="{{ cancellation.policy.insured_state_code or '' }}" maxlength="2">
         </label>
         <label for="cancellation-insured-address">Address
           <input id="cancellation-insured-address" type="text" name="insured_address"
-            value="{{ cancellation.policy.insured_address }}">
+            value="{{ cancellation.policy.insured_address or '' }}">
         </label>
         <label for="cancellation-insured-zip">Zip
           <input id="cancellation-insured-zip" type="text" name="insured_zip"
-            value="{{ cancellation.policy.insured_zip }}">
+            value="{{ cancellation.policy.insured_zip or '' }}">
         </label>
         <label for="cancellation-insured-city">City
           <input id="cancellation-insured-city" type="text" name="insured_city"
-            value="{{ cancellation.policy.insured_city }}">
+            value="{{ cancellation.policy.insured_city or '' }}">
         </label>
         <label for="cancellation-naic">Insurer NAIC #
-          <input id="cancellation-naic" type="text" name="naic_number" value="{{ cancellation.policy.naic_number }}">
+          <input id="cancellation-naic" type="text" name="naic_number" value="{{ cancellation.policy.naic_number or '' }}">
         </label>
         <label for="cancellation-carrier" class="coi-field-span">Insurer Legal Name
           <input id="cancellation-carrier" type="text" name="carrier_name"
-            value="{{ cancellation.policy.carrier_name }}">
+            value="{{ cancellation.policy.carrier_name or '' }}">
         </label>
       </div>
     </fieldset>

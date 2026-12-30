@@ -175,19 +175,16 @@ def _resolve_selected_vehicle_objs(policy, selected_ids) -> list:
     return resolved
 
 
-def _liability_defaults(policy, payload, *, scheduled: bool) -> tuple[bool, bool]:
-    # Legacy policy flags default to true even on physical-damage-only policies.
-    # When a schedule is present, require evidence for each liability line.
-    if scheduled:
-        return (
-            bool(payload.get("has_general_liability") and payload.get("gl_occurrence_limit")),
-            bool(payload.get("has_auto_liability") and payload.get("liability_limit")),
-        )
+def _liability_defaults(payload) -> tuple[bool, bool]:
+    # Legacy ORM flags (Policy.has_general_liability / has_auto_liability)
+    # default to True even on auto-only or empty policies. Require extracted
+    # coverage evidence (family flag + occurrence/auto limit) so aggregate-only
+    # GL rows never auto-expand into an unextracted $1M occurrence preset.
     gl = coverage_include_default(
-        getattr(policy, "has_general_liability", None), payload.get("general_liability_limit")
+        payload.get("has_general_liability"), payload.get("gl_occurrence_limit")
     )
     auto = coverage_include_default(
-        getattr(policy, "has_auto_liability", None), payload.get("liability_limit")
+        payload.get("has_auto_liability"), payload.get("liability_limit")
     )
     if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
         auto = False
@@ -387,7 +384,7 @@ class CoiQueryService:
         selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
         damage = selected_physical_damage(policy, selected_objs)
         options = source_options(self.portfolio, policy)
-        has_gl, has_auto = _liability_defaults(policy, payload, scheduled=damage.scheduled)
+        has_gl, has_auto = _liability_defaults(payload)
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         has_cargo = extracted_has_cargo and not cargo_disabled
         extracted_has_reefer = bool(
@@ -503,9 +500,7 @@ class CoiQueryService:
         cargo_enabled = bool(coverage.has_cargo) and not cargo_disabled
         reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
 
-        extracted_has_gl, extracted_has_auto = _liability_defaults(
-            policy, payload, scheduled=damage.scheduled
-        )
+        extracted_has_gl, extracted_has_auto = _liability_defaults(payload)
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         extracted_has_reefer = bool(
             payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))

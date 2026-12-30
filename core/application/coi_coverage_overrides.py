@@ -42,9 +42,7 @@ def has_meaningful_limit(value: Any) -> bool:
 
 
 def coverage_include_default(policy_flag: Any, limit_value: Any) -> bool:
-    """Default checkbox state: policy flag or a meaningful limit."""
-    if policy_flag is True:
-        return True
+    """Default checkbox state: require an actual extracted limit."""
     if policy_flag is False:
         return False
     return has_meaningful_limit(limit_value)
@@ -58,18 +56,37 @@ def _money_display(value: Any, default: str = "") -> str:
     return str(formatted or text).strip()
 
 
+def _gl_limit_amounts(text: Any) -> set[int]:
+    """Extract exact integer dollar amounts from a GL limit string."""
+    cleaned = clean_coi_limit_text(text).lower()
+    if not cleaned:
+        return set()
+    amounts: set[int] = set()
+    for match in re.finditer(r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(m\b|k\b)?", cleaned):
+        raw = match.group(1).replace(",", "")
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        suffix = match.group(2)
+        if suffix == "m":
+            value *= 1_000_000
+        elif suffix == "k":
+            value *= 1_000
+        if value.is_integer():
+            amounts.add(int(value))
+    return amounts
+
+
 def default_gl_limits_choice(policy) -> str:
-    """Pick default Limits preset from resolved coverage limits."""
+    """Pick default Limits preset from resolved GL coverage limits only."""
     limits = format_policy_limits(resolve_policy_limits(policy))
-    parts = [
-        limits.get("general_liability_limit") or "",
-        limits.get("liability_limit") or "",
-    ]
-    blob = " ".join(parts).lower()
-    compact = re.sub(r"[\s,$]", "", blob)
-    if "2000000" in compact or re.search(r"\b2m\b", blob):
+    amounts: set[int] = set()
+    for key in ("gl_general_aggregate", "general_liability_limit", "gl_occurrence_limit"):
+        amounts.update(_gl_limit_amounts(limits.get(key)))
+    if 2_000_000 in amounts:
         return GL_LIMITS_OPTION_2M
-    if "1000000" in compact or re.search(r"\b1m\b", blob):
+    if 1_000_000 in amounts:
         return GL_LIMITS_OPTION_1M
     return GL_LIMITS_DEFAULT
 

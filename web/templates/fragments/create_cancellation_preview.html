@@ -33,6 +33,7 @@
     <a hx-boost="false" class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
     {% if preview.native %}<button type="submit" form="create-cancellation-form" class="secondary-button">Refresh preview</button>{% endif %}
   </div>
+  <p class="section-empty">Downloading adds this policy to Pending cancellations as a watch item; it does not send the request or cancel the policy.</p>
   <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank"
       rel="noopener">open the preview in a new tab</a>.</p>
   {% elif not preview.errors %}

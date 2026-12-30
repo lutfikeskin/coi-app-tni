@@ -13,27 +13,27 @@
       <legend class="visually-hidden">Insured and carrier</legend>
       <div class="coi-field-grid">
         <label for="no-loss-insured-name">Insured Name
-          <input id="no-loss-insured-name" type="text" name="insured_name" value="{{ no_loss.policy.insured_name }}">
+          <input id="no-loss-insured-name" type="text" name="insured_name" value="{{ no_loss.policy.insured_name or '' }}">
         </label>
         <label for="no-loss-insured-state">State
           <input id="no-loss-insured-state" type="text" name="insured_state_code"
-            value="{{ no_loss.policy.insured_state_code }}" maxlength="2">
+            value="{{ no_loss.policy.insured_state_code or '' }}" maxlength="2">
         </label>
         <label for="no-loss-insured-address">Address
           <input id="no-loss-insured-address" type="text" name="insured_address"
-            value="{{ no_loss.policy.insured_address }}">
+            value="{{ no_loss.policy.insured_address or '' }}">
         </label>
         <label for="no-loss-insured-zip">Zip
-          <input id="no-loss-insured-zip" type="text" name="insured_zip" value="{{ no_loss.policy.insured_zip }}">
+          <input id="no-loss-insured-zip" type="text" name="insured_zip" value="{{ no_loss.policy.insured_zip or '' }}">
         </label>
         <label for="no-loss-insured-city">City
-          <input id="no-loss-insured-city" type="text" name="insured_city" value="{{ no_loss.policy.insured_city }}">
+          <input id="no-loss-insured-city" type="text" name="insured_city" value="{{ no_loss.policy.insured_city or '' }}">
         </label>
         <label for="no-loss-naic">Insurer NAIC #
-          <input id="no-loss-naic" type="text" name="naic_number" value="{{ no_loss.policy.naic_number }}">
+          <input id="no-loss-naic" type="text" name="naic_number" value="{{ no_loss.policy.naic_number or '' }}">
         </label>
         <label for="no-loss-carrier" class="coi-field-span">Insurer Legal Name
-          <input id="no-loss-carrier" type="text" name="carrier_name" value="{{ no_loss.policy.carrier_name }}">
+          <input id="no-loss-carrier" type="text" name="carrier_name" value="{{ no_loss.policy.carrier_name or '' }}">
         </label>
       </div>
     </fieldset>
