@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from core.application.errors import ApplicationValidationError
+from policyextract.ontology.display import format_limit_for_pdf
 
 SLOT_LABELS = {
     "gl": "General Liability",
@@ -105,3 +106,17 @@ def line_codes(slot, data, coi_type, overrides):
     addl = "N" if coi_type == "Certificate Holder" else "Y"
     waiver = "Y" if slot == "gl" and data.get("gl_waiver") is True else "N"
     return (overrides.get(f"{slot}_addl_insd", addl), overrides.get(f"{slot}_subr_wvd", waiver))
+
+
+def format_ntl_limit(raw_limit, *, remarks):
+    """Keep the limit basis in Remarks. The Auto CSL box already names its basis."""
+    cleaned = format_limit_for_pdf(raw_limit)
+    if not cleaned:
+        return ""
+    basis = str(raw_limit).lower()
+    for suffix in ("CSL", "Occ", "Agg"):
+        if suffix.lower() in basis:
+            if suffix == "CSL" and not remarks:
+                return cleaned
+            return f"{cleaned} {suffix}"
+    return cleaned

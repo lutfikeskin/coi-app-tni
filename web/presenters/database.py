@@ -244,8 +244,7 @@ class CustomerPolicyView:
 class CustomerCertificateView:
     issued_label: str
     holder: str
-    policy_number: str
-    policy_href: str
+    policies: tuple[tuple[str, str], ...]
     delivery_label: str
     actor: str
 
@@ -1366,22 +1365,26 @@ def present_customer_detail(
             if customer.created_at
             else ""
         ),
-        recent_certificates=tuple(
-            CustomerCertificateView(
-                issued_label=business_time.eastern_date(certificate.issued_at).strftime("%m/%d/%Y"),
-                holder=certificate.holder_name,
-                policy_number=certificate.policy_number or "",
-                policy_href=(
-                    f"/database/policies/{certificate.policy_id}" if certificate.policy_id else ""
-                ),
-                delivery_label=_DELIVERY_LABELS.get(
-                    certificate.delivery_channel,
-                    certificate.delivery_channel.replace("_", " ").capitalize(),
-                ),
-                actor=certificate.actor_email or "",
-            )
-            for certificate in customer.recent_certificates
-        ),
+        recent_certificates=present_certificates(customer.recent_certificates),
+    )
+
+
+def present_certificates(certificates):
+    return tuple(
+        CustomerCertificateView(
+            issued_label=business_time.eastern_date(certificate.issued_at).strftime("%m/%d/%Y"),
+            holder=certificate.holder_name,
+            policies=tuple(
+                (number, f"/database/policies/{pid}" if pid else "")
+                for pid, number in certificate.policies
+            ),
+            delivery_label=_DELIVERY_LABELS.get(
+                certificate.delivery_channel,
+                certificate.delivery_channel.replace("_", " ").capitalize(),
+            ),
+            actor=certificate.actor_email or "",
+        )
+        for certificate in certificates
     )
 
 

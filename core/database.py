@@ -1203,6 +1203,9 @@ class Policy(Base):
         "AdditionalInterest", back_populates="policy", cascade="all, delete-orphan"
     )
     document_issuances = relationship("DocumentIssuance", back_populates="policy")
+    # SQLite legacy files may not enforce ON DELETE SET NULL.
+    coi_issuance_policies = relationship("CoiIssuancePolicy")
+    fingerprint_policies = relationship("DocumentFingerprintPolicy")
     customer = relationship("Customer", back_populates="policies")
     account = relationship("Account", back_populates="policies", foreign_keys=[account_id])
     policy_master = relationship(
@@ -1432,6 +1435,71 @@ class DocumentIssuance(Base):
     policy = relationship("Policy", back_populates="document_issuances")
     customer = relationship("Customer")
     additional_interest = relationship("AdditionalInterest")
+    coi_policies = relationship(
+        "CoiIssuancePolicy",
+        order_by="CoiIssuancePolicy.id",
+        primaryjoin="and_(DocumentIssuance.id == CoiIssuancePolicy.document_issuance_id, "
+        "DocumentIssuance.tenant_id == CoiIssuancePolicy.tenant_id)",
+        cascade="all, delete-orphan",
+    )
+
+
+class _CoiPolicySnapshot:
+    """Printed fields shared by a generated PDF and each of its deliveries."""
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    # A legacy issuance identifies its anchor but has no trustworthy printed slot.
+    slot = Column(String, nullable=True)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"))
+    policy_version = Column(Integer)
+    policy_revision_id = Column(Integer, ForeignKey("policy_revisions.id", ondelete="SET NULL"))
+    insurer_letter = Column(String(1))
+    carrier_name = Column(String, nullable=False, default="")
+    naic_number = Column(String, nullable=False, default="")
+    policy_number = Column(String, nullable=False)
+    policy_number_key = Column(String)
+    effective_date = Column(Date)
+    expiration_date = Column(Date)
+    limits_json = Column(JSON, nullable=False, default=dict)
+    addl_insd = Column(String(1), nullable=False, default="")
+    subr_wvd = Column(String(1), nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+def _coi_snapshot_constraints(table, parent):
+    return (
+        CheckConstraint("tenant_id > 0", name=f"ck_{table}_tenant"),
+        CheckConstraint(
+            "slot IN ('gl','auto','ntl','umbrella','wc','cargo','physical_damage')",
+            name=f"ck_{table}_slot",
+        ),
+        CheckConstraint("insurer_letter IN ('A','B','C','D','E','F')", name=f"ck_{table}_letter"),
+        CheckConstraint(
+            "addl_insd IN ('Y','N','') AND subr_wvd IN ('Y','N','')", name=f"ck_{table}_codes"
+        ),
+        UniqueConstraint(parent, "slot", name=f"uq_{table}_slot"),
+        Index(f"ix_{table}_policy", "tenant_id", "policy_id"),
+        Index(f"ix_{table}_number", "tenant_id", "policy_number_key"),
+    )
+
+
+class CoiIssuancePolicy(_CoiPolicySnapshot, Base):
+    __tablename__ = "coi_issuance_policies"
+    __table_args__ = _coi_snapshot_constraints(__tablename__, "document_issuance_id")
+
+    document_issuance_id = Column(
+        Integer, ForeignKey("document_issuances.id", ondelete="CASCADE"), nullable=False
+    )
+
+
+class DocumentFingerprintPolicy(_CoiPolicySnapshot, Base):
+    __tablename__ = "document_fingerprint_policies"
+    __table_args__ = _coi_snapshot_constraints(__tablename__, "fingerprint_id")
+
+    fingerprint_id = Column(
+        Integer, ForeignKey("document_fingerprints.id", ondelete="CASCADE"), nullable=False
+    )
 
 
 class DocumentFingerprintRecord(Base):
@@ -1471,6 +1539,13 @@ class DocumentFingerprintRecord(Base):
     actor_email = Column(String, nullable=True)
 
     policy = relationship("Policy")
+    coi_policies = relationship(
+        "DocumentFingerprintPolicy",
+        order_by="DocumentFingerprintPolicy.id",
+        primaryjoin="and_(DocumentFingerprintRecord.id == DocumentFingerprintPolicy.fingerprint_id, "
+        "DocumentFingerprintRecord.tenant_id == DocumentFingerprintPolicy.tenant_id)",
+        cascade="all, delete-orphan",
+    )
 
 
 class PolicyCancellationEvent(Base):
@@ -2009,6 +2084,30 @@ def init_sqlite_db(db_path):
     return _init_sqlite_engine(sqlite_db_name)
 
 
+def _backfill_sqlite_coi_issuances(connection):
+    """Match the Alembic anchor backfill for pre-existing SQLite databases."""
+    columns = {c["name"] for c in inspect(connection).get_columns("document_issuances")}
+    if {"policy_id", "issued_at"} <= columns:
+        connection.exec_driver_sql("""
+            INSERT INTO coi_issuance_policies
+                (tenant_id, document_issuance_id, policy_id, policy_number, policy_number_key,
+                 created_at, carrier_name, naic_number, limits_json, addl_insd, subr_wvd)
+            SELECT d.tenant_id, d.id, d.policy_id, COALESCE(f.policy_number, p.policy_number, ''),
+                   f.policy_number_key, d.issued_at, '', '', '{}', '', ''
+            FROM document_issuances d
+            JOIN policies p ON p.id = d.policy_id
+            LEFT JOIN document_fingerprints f ON f.id = (
+                SELECT MIN(fp.id) FROM document_fingerprints fp
+                WHERE fp.tenant_id = d.tenant_id AND fp.content_sha256 = d.content_sha256
+                  AND fp.document_kind = d.document_kind AND fp.policy_id = d.policy_id
+            )
+            WHERE d.document_kind = 'certificate_of_insurance' AND d.policy_id IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM coi_issuance_policies c WHERE c.document_issuance_id = d.id
+              )
+        """)
+
+
 def _init_sqlite_engine(sqlite_db_name: str):
     engine = _create_sqlite_engine(sqlite_db_name)
     with engine.connect() as connection:
@@ -2032,6 +2131,11 @@ def _init_sqlite_engine(sqlite_db_name: str):
             Base.metadata.create_all(connection)
             if engine.dialect.name == "sqlite":
                 _apply_sqlite_compatibility_upgrades(connection)
+                if (
+                    "document_issuances" in existing_tables
+                    and "coi_issuance_policies" not in existing_tables
+                ):
+                    _backfill_sqlite_coi_issuances(connection)
             connection.commit()
         except Exception:
             connection.rollback()

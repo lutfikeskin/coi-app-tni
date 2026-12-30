@@ -52,6 +52,20 @@
       </section>
 
       {% include "fragments/document_verification_result.html" %}
+      <details class="admin-block record-disclosure">
+        <summary>Find generated documents by policy number</summary>
+        <div class="admin-card">
+          <form hx-boost="false" method="post" action="{{ verify_path }}/lookup"
+                hx-post="{{ verify_path }}/lookup" hx-target="#document-matches" hx-swap="innerHTML" hx-push-url="false"
+                hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label for="verify-policy-number">Policy number</label>
+            <input id="verify-policy-number" name="policy_number" maxlength="120" required>
+            <button type="submit" class="quiet-button">Find documents</button>
+          </form>
+          <div id="document-matches" aria-live="polite"></div>
+        </div>
+      </details>
     </div>
 
     {% include "fragments/document_verification_preview.html" %}

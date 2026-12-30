@@ -1262,6 +1262,7 @@ def create_coi_generate(
             )
             if cleaned_mode == "bulk":
                 outcome = composition.generate_bulk(
+                    expected_fingerprint=preview_fingerprint or None,
                     policy_id=parsed_id,
                     holder_names=holders,
                     coi_type=coi_type,
@@ -1280,7 +1281,7 @@ def create_coi_generate(
                     )
                 outcome = composition.generate_single(
                     expected_fingerprint=preview_fingerprint or None,
-                    download=delivery_action == "download",
+                    download=delivery_action == "download" or wants_draft,
                     policy_id=parsed_id,
                     holder_name="" if own_name else holders[0],
                     holder_source=page_holder_source,

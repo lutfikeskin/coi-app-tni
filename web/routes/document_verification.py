@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
@@ -108,6 +108,22 @@ def document_verification_page(
     context: RequestContext = Depends(require_http_capability(Capability.DOCUMENT_VERIFY)),
 ):
     return _page(request, context)
+
+
+@router.post(f"{VERIFY_PATH}/lookup", response_class=HTMLResponse)
+def lookup_documents(
+    request: Request,
+    policy_number: str = Form(..., min_length=1, max_length=120),
+    context: RequestContext = Depends(require_http_capability(Capability.DOCUMENT_VERIFY)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        matches = _service(request, context, uow.session).lookup_by_policy_number(policy_number)
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/document_lookup.html",
+        context={"matches": matches, "format_date": business_time.format_datetime},
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.post(VERIFY_PATH, response_class=HTMLResponse)

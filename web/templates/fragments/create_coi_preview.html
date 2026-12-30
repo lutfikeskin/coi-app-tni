@@ -26,7 +26,7 @@
 
   {% if preview.has_last_good %}
   <div data-coi-preview-content>
-  {% if mode == 'single' and preview_fingerprint %}
+  {% if preview_fingerprint %}
   <input type="hidden" form="create-coi-generate-form" name="preview_fingerprint" value="{{ preview_fingerprint }}">
   {% endif %}
   <p class="coi-preview-filename">{{ preview.filename }}</p>

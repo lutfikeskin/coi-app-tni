@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from sqlalchemy.orm import Session
 
 from core.application.coi_physical_damage import selected_physical_damage
+from core.application.coi_snapshots import PrintedPolicy
 from core.application.document_issuances import record_certificate_issuance
 from core.application.policy_persistence import PolicyPersistenceService
 from core.audit import AuditActor, AuditService
@@ -357,6 +358,8 @@ class COIWorkflowService:
         correlation_id: str | None = None,
         batch_uuid: str | None = None,
         content_sha256: str | None = None,
+        policies: tuple[PrintedPolicy, ...] = (),
+        tenant_id: int = 1,
     ) -> DocumentIssuance:
         """Record one delivered certificate even when the holder already exists."""
         if self.session is None:
@@ -382,6 +385,8 @@ class COIWorkflowService:
             actor_email=self.actor.email if self.actor is not None else None,
             correlation_id=correlation_id,
             content_sha256=content_sha256,
+            policies=policies,
+            tenant_id=tenant_id,
         )
 
     def prepare_draft_operation(self, **kwargs):

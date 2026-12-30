@@ -13,15 +13,16 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from uuid import uuid4
 
 import pypdf
 from sqlalchemy.orm import Session
 
+from core.application.coi_snapshots import PrintedPolicy
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.audit import AuditActor
-from core.database import DocumentFingerprintRecord, Policy
+from core.database import DocumentFingerprintPolicy, DocumentFingerprintRecord, Policy
 from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 logger = logging.getLogger(__name__)
@@ -128,15 +129,24 @@ def record_fingerprint(
     policy: Policy,
     holder_name: str = "",
     actor: AuditActor | None = None,
+    tenant_id: int = DEFAULT_TENANT_ID,
+    policies: tuple[PrintedPolicy, ...] = (),
 ) -> DocumentFingerprintRecord:
     """Record one generated PDF so any copy of it can be verified later."""
     fingerprint = fingerprint_pdf(pdf)
     row = DocumentFingerprintRecord(
-        tenant_id=DEFAULT_TENANT_ID,
+        tenant_id=tenant_id,
+        coi_policies=[
+            DocumentFingerprintPolicy(tenant_id=tenant_id, **asdict(line)) for line in policies
+        ],
         document_kind=document_kind,
         policy_id=policy.id,
         policy_number=str(policy.policy_number or "").strip() or None,
-        policy_number_key=normalize_policy_number_for_matching(policy.policy_number),
+        # Keep the legacy index for letters and pre-slot documents. A COI anchor
+        # need not itself have a row printed on the certificate.
+        policy_number_key=normalize_policy_number_for_matching(policy.policy_number)
+        if not policies or any(line.policy_id == policy.id for line in policies)
+        else None,
         holder_name=str(holder_name or "").strip() or None,
         content_sha256=fingerprint.sha256,
         document_uid=fingerprint.document_uid,

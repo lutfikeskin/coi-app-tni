@@ -102,12 +102,6 @@ def gmail_browser_app(monkeypatch, tmp_path, browser):
     def collect_console(message):
         if message.type != "error":
             return
-        # Existing COI preview behavior: object embeds are blocked by CSP, and
-        # HTMX logs AbortError when hx-sync replaces a superseded live preview.
-        if "object-src 'none'" in message.text:
-            return
-        if "htmx:error" in message.text and "AbortError: signal is aborted" in message.text:
-            return
         errors.append(message.text)
 
     context.on("console", collect_console)

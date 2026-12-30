@@ -586,6 +586,59 @@ def _prepare_with(world, arguments):
     return service, session, proposed, seen
 
 
+@pytest.mark.parametrize("anchor", ["gl", "auto"])
+def test_assistant_combines_active_siblings_and_records_each_on_download(world, anchor):
+    from core.database import CoiIssuancePolicy, DocumentIssuance
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        policies = seed_lines(db, slots=("auto", "gl"))
+        ids = {slot: policy.id for slot, policy in policies.items()}
+        db.commit()
+    service, session, proposed, _ = _prepare_with(
+        world, {"policy_id": ids[anchor], "holder_name": HOLDER["name"]}
+    )
+    fields = {f["label"]: f["value"] for f in proposed[0]["summary"]["fields"]}
+    assert all(token in fields["Coverages"] for token in ("DEMO-GL", "DEMO-AUTO", "$500,000"))
+    result = asyncio.run(service.confirm_action(session["id"], proposed[0]["id"], "c" * 20))
+    assert result["action_status"] == "executed"
+    job_id = next(item["id"] for item in result["sources"] if item["kind"] == "coi_job")
+    with get_session(world.engine) as db:
+        comp = world.runtime.coi_composition(db, actor=world.context.actor)
+        pdf, _, _, artifact = comp.load_ready_artifact_bytes(job_id)
+        comp.record_download(
+            job_uuid=job_id, artifact_uuid=artifact, byte_count=len(pdf), content=pdf
+        )
+        db.commit()
+        assert db.query(DocumentIssuance).one().policy_id == ids[anchor]
+        assert {row.slot: row.policy_id for row in db.query(CoiIssuancePolicy)} == ids
+    for pid in ids.values():
+        history = _run_tool(world, "coi_issuance_history", {"policy_id": pid}).envelope["data"]
+        assert history["total"] == 1
+        assert "DEMO-GL" in history["issuances"][0]["policy_number"]
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_assistant_refuses_expired_or_ambiguous_composition(world, expired):
+    from datetime import timedelta
+
+    from core import business_time
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        policies = seed_lines(db, slots=("auto", "gl") if expired else ("auto", "gl", "gl2"))
+        auto = policies["auto"]
+        if expired:
+            auto.expiration_date = auto.policy_term.expiration_date = (
+                business_time.today() - timedelta(days=1)
+            )
+        pid = auto.id
+        db.commit()
+    _, _, proposed, seen = _prepare_with(world, {"policy_id": pid, "holder_name": HOLDER["name"]})
+    assert proposed == []
+    assert ("expired" if expired else "2 active GL policies") in seen[0]["message"]
+
+
 def test_selected_vehicles_are_the_only_ones_on_an_additional_insured_certificate(world):
     trailer_id = _second_vehicle(world)
     truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))

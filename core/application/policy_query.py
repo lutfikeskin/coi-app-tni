@@ -14,7 +14,7 @@ from sqlalchemy import Numeric, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core import business_time
-from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
+from core.application.document_issuances import issuance_history, issuance_policies
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerCertificateSummary,
@@ -2041,7 +2041,7 @@ class PolicyQueryService:
         if customer.party is not None:
             party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
         contact = servicing_contact_summary(customer)
-        certificates, certificate_count, certificates_last_year = self._customer_certificates(
+        certificates, certificate_count, certificates_last_year = self.certificate_history(
             tuple(policy.id for policy in policies), tenant_id=tenant_id
         )
         return CustomerDetail(
@@ -2071,58 +2071,41 @@ class PolicyQueryService:
             certificates_last_year=certificates_last_year,
         )
 
-    def _customer_certificates(
-        self, policy_ids: tuple[int, ...], *, tenant_id: int, limit: int = 5
+    def certificate_history(
+        self, policy_ids: tuple[int, ...], *, tenant_id: int, limit: int = 5, offset: int = 0
     ) -> tuple[tuple[CustomerCertificateSummary, ...], int, int]:
-        """Certificates issued on the customer's current policies: latest, total, last year.
-
-        Scoped to the tenant too: issuances reference policies by id only, so a
-        row from another tenant must never count here. Matches the
-        (tenant_id, policy_id, issued_at) index.
-        """
+        """Page through matching deliveries, counting a combined COI only once."""
         if not policy_ids:
             return (), 0, 0
-        scope = (
-            DocumentIssuance.tenant_id == tenant_id,
-            DocumentIssuance.policy_id.in_(policy_ids),
-            DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
-        )
-        # issued_at is stored as naive UTC.
+        query = issuance_history(self.session, tenant_id=tenant_id, policy_ids=policy_ids)
         year_ago = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=365)
-        total, last_year = self.session.execute(
-            select(
-                func.count(DocumentIssuance.id),
-                func.coalesce(
-                    func.sum(case((DocumentIssuance.issued_at >= year_ago, 1), else_=0)), 0
-                ),
-            ).where(*scope)
+        total, last_year = query.with_entities(
+            func.count(DocumentIssuance.id),
+            func.coalesce(func.sum(case((DocumentIssuance.issued_at >= year_ago, 1), else_=0)), 0),
         ).one()
-        rows = self.session.execute(
-            select(
-                DocumentIssuance.issued_at,
-                DocumentIssuance.holder_name,
-                DocumentIssuance.policy_id,
-                Policy.policy_number,
-                DocumentIssuance.delivery_channel,
-                DocumentIssuance.actor_email,
-            )
-            .outerjoin(Policy, Policy.id == DocumentIssuance.policy_id)
-            .where(*scope)
-            .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+        rows = (
+            query.order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+            .offset(offset)
             .limit(limit)
-        ).all()
-        recent = tuple(
-            CustomerCertificateSummary(
-                issued_at=row.issued_at,
-                holder_name=str(row.holder_name),
-                policy_id=int(row.policy_id) if row.policy_id is not None else None,
-                policy_number=str(row.policy_number) if row.policy_number else None,
-                delivery_channel=str(row.delivery_channel),
-                actor_email=str(row.actor_email) if row.actor_email else None,
-            )
-            for row in rows
+            .all()
         )
-        return recent, int(total or 0), int(last_year or 0)
+
+        def summary(row):
+            contributors = issuance_policies(row)
+            return CustomerCertificateSummary(
+                issued_at=row.issued_at,
+                holder_name=row.holder_name,
+                policy_id=row.policy_id,
+                policy_number=next(
+                    (number for pid, number in contributors if pid == row.policy_id), None
+                ),
+                policies=contributors,
+                delivery_channel=row.delivery_channel,
+                actor_email=row.actor_email,
+            )
+
+        recent = tuple(summary(row) for row in rows)
+        return recent, int(total), int(last_year)
 
     @classmethod
     def customer_search_clause(cls, term: str):

@@ -24,7 +24,7 @@ Create COI lets a user pick a policy and a certificate holder, watch an ACORD ce
 
 Each row selects one eligible policy. A unique active sibling is selected automatically. Choose explicitly when multiple policies qualify, or choose None to omit a row. The insurer badges follow ACORD order starting with GL, then Auto. Check the unavailable policies notice and open an expired policy directly to confirm that generation is blocked.
 
-Run `python -m pytest tests/e2e/test_coi_slots.py -q` for the disposable Chromium journey through Customer Detail, coverage changes, preview, download, expired policy and Auto-only checks.
+Run `python -m pytest tests/e2e/test_coi_slots.py -q` for the disposable Chromium journey through Customer Detail, coverage changes, preview, repeat download, sibling policy history, verification by PDF and policy number, a two-holder bulk ZIP, expired policy and Auto-only checks. Each issued PDF has one delivery row and one immutable snapshot per printed coverage. Check the holder role independently on each contributing policy.
 
 ## Driving it with coi_verify.py
 
@@ -54,5 +54,5 @@ Run `coi_verify.py drive create-coi`. It does the following:
 - With `E2E-COI-1`, the preview renders, but `Download PDF` produced no download within 15 s (tried 2026-12-11).
   - That policy comes from the legacy seed and has no revision baseline.
   - So the journey issues `VERIFY-COI-1`, which is revision-backed, as the e2e Create COI tests issue their own fixture.
-- Each download adds an issuance and an additional interest, so a second run on the same instance sees the holder already recorded. Launch again for a clean check.
-- `Gmail Drafts` needs Google and is out of reach here. `Bulk` with `Generate ZIP` is provider-free but not mapped yet.
+- Each download adds one issuance. A repeat download reuses the existing interests for that holder and role. Launch again for a clean check.
+- The Chromium slot journey covers `Bulk` with `Generate ZIP`. Run `tests/e2e/test_coi_gmail.py` for Gmail drafts with the stubbed transport.

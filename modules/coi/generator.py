@@ -8,7 +8,7 @@ from functools import lru_cache
 import pypdf
 
 from core import business_time
-from core.application.coi_slots import allocate_insurer_letters, line_codes
+from core.application.coi_slots import allocate_insurer_letters, format_ntl_limit, line_codes
 from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
@@ -113,31 +113,6 @@ def _format_cargo_left_lines(cargo_limit: str, cargo_ded: str) -> tuple[str, str
 
 def _format_reefer_right_text(reefer_limit: str, reefer_ded: str) -> str:
     return f"{reefer_limit} {REEFER_LIMIT_LABEL}\n{reefer_ded} Ded"
-
-
-def _format_ntl_limit_text(raw_limit: str, clean_limit_fn) -> str:
-    """Format Non-Trucking / Bobtail / Unladen limit for ACORD 25 Other / Remarks."""
-    cleaned = clean_limit_fn(raw_limit)
-    if not cleaned:
-        return ""
-    raw_lower = str(raw_limit or "").lower()
-    if "csl" in raw_lower:
-        return f"{cleaned} CSL"
-    if "occ" in raw_lower:
-        return f"{cleaned} Occ"
-    if "agg" in raw_lower:
-        return f"{cleaned} Agg"
-    return cleaned
-
-
-def _format_ntl_csl_text(raw_limit: str, clean_limit_fn) -> str:
-    """NTL limit for the Automobile Liability Combined Single Limit box.
-
-    The box already says "combined single limit", so a CSL limit is written bare;
-    an occurrence or aggregate limit keeps its basis so it is not read as a CSL.
-    """
-    display = _format_ntl_limit_text(raw_limit, clean_limit_fn)
-    return display.removesuffix(" CSL")
 
 
 AUTO_OTHER_DESCRIPTION_MAX_FONT_SIZE = 8.0
@@ -647,7 +622,7 @@ class COIGenerator:
                     has_reefer = False
 
             raw_ntl_limit = ntl.get("non_trucking_liability_limit", "")
-            ntl_limit_display = _format_ntl_limit_text(raw_ntl_limit, clean_limit)
+            ntl_limit_display = format_ntl_limit(raw_ntl_limit, remarks=True)
             ntl_label = (
                 str(ntl.get("non_trucking_liability_label") or "").strip()
                 or "Non-Trucking Liability"
@@ -665,7 +640,7 @@ class COIGenerator:
             ntl_in_auto = has_ntl and not has_auto
             ntl_in_description = has_ntl and has_auto
             if ntl_in_auto:
-                auto_csl = _format_ntl_csl_text(raw_ntl_limit, clean_limit)
+                auto_csl = format_ntl_limit(raw_ntl_limit, remarks=False)
             elif has_auto:
                 auto_csl = clean_limit(auto.get("liability_limit", ""))
             else:

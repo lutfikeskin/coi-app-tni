@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from core.application.coi_snapshots import PrintedPolicy
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.collection_compare import additional_interest_compare_sig
 from core.database import (
+    CoiIssuancePolicy,
     DocumentIssuance,
     Policy,
 )
 from modules.coi.holders import build_full_address
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 DOCUMENT_KIND_CERTIFICATE = "certificate_of_insurance"
 DOCUMENT_KIND_NO_LOSS = "no_loss_statement"
@@ -42,6 +46,8 @@ def record_document_issuance(
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
     content_sha256: str | None = None,
+    tenant_id: int = DEFAULT_TENANT_ID,
+    policies: tuple[PrintedPolicy, ...] = (),
 ) -> DocumentIssuance:
     """Record one delivered/printed document of any kind."""
     name = str(holder_name or "").strip()
@@ -54,7 +60,7 @@ def record_document_issuance(
     if not channel:
         raise ValueError("Delivery channel is required.")
     row = DocumentIssuance(
-        tenant_id=DEFAULT_TENANT_ID,
+        tenant_id=tenant_id,
         issued_at=issued_at or datetime.utcnow(),
         policy_id=policy.id,
         customer_id=policy.customer_id,
@@ -72,6 +78,18 @@ def record_document_issuance(
         source_table=None,
         content_sha256=content_sha256,
     )
+    if kind == DOCUMENT_KIND_CERTIFICATE:
+        row.coi_policies = [
+            CoiIssuancePolicy(tenant_id=tenant_id, **asdict(line)) for line in policies
+        ] or [
+            # Legacy jobs and direct historical imports only identify the anchor.
+            CoiIssuancePolicy(
+                tenant_id=tenant_id,
+                policy_id=policy.id,
+                policy_number=policy.policy_number,
+                policy_number_key=normalize_policy_number_for_matching(policy.policy_number),
+            )
+        ]
     session.add(row)
     session.flush()
     return row
@@ -92,6 +110,8 @@ def record_certificate_issuance(
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
     content_sha256: str | None = None,
+    tenant_id: int = DEFAULT_TENANT_ID,
+    policies: tuple[PrintedPolicy, ...] = (),
 ) -> DocumentIssuance:
     """Record one delivered certificate. Duplicates are intentional (count prints)."""
     return record_document_issuance(
@@ -109,20 +129,56 @@ def record_certificate_issuance(
         correlation_id=correlation_id,
         issued_at=issued_at,
         content_sha256=content_sha256,
+        tenant_id=tenant_id,
+        policies=policies,
     )
+
+
+def issuance_history(session, *, tenant_id, policy_ids=None, certificates_only=True):
+    """One result per delivery. Fall back to the anchor only for unsnapshotted rows."""
+    doc = DocumentIssuance
+    query = (
+        session.query(doc)
+        .filter(doc.tenant_id == tenant_id)
+        .options(
+            selectinload(doc.coi_policies),
+            joinedload(doc.policy).load_only(Policy.policy_number, Policy.insured_name),
+        )
+    )
+    if certificates_only:
+        query = query.filter(doc.document_kind == DOCUMENT_KIND_CERTIFICATE)
+    if policy_ids is not None:
+        query = query.filter(
+            or_(
+                doc.coi_policies.any(CoiIssuancePolicy.policy_id.in_(policy_ids)),
+                ~doc.coi_policies.any() & doc.policy_id.in_(policy_ids),
+            )
+        )
+    return query
+
+
+def issuance_policies(row):
+    """Distinct contributors in ACORD order, including deleted policies."""
+    if row.coi_policies:
+        return tuple(
+            dict.fromkeys((line.policy_id, line.policy_number) for line in row.coi_policies)
+        )
+    return ((row.policy_id, row.policy.policy_number),) if row.policy else ()
+
+
+def issuance_numbers(row):
+    return ", ".join(number for _, number in issuance_policies(row))
 
 
 def holder_issuance_counts(session: Session, policy_id: int) -> list[tuple[str, int]]:
     """Return (holder_name_key, print_count) for one policy, highest first."""
-    rows = session.execute(
-        select(DocumentIssuance.holder_name_key, func.count(DocumentIssuance.id))
-        .where(
-            DocumentIssuance.policy_id == policy_id,
-            DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
-        )
+    rows = (
+        issuance_history(session, tenant_id=DEFAULT_TENANT_ID, policy_ids=[policy_id])
+        .with_entities(DocumentIssuance.holder_name_key, func.count(DocumentIssuance.id))
         .group_by(DocumentIssuance.holder_name_key)
         .order_by(func.count(DocumentIssuance.id).desc())
-    ).all()
+        .all()
+    )
     return [(str(key), int(count)) for key, count in rows]
 
 

@@ -105,6 +105,7 @@ class CustomerCertificateSummary:
     policy_number: str | None
     delivery_channel: str
     actor_email: str | None
+    policies: tuple[tuple[int | None, str], ...] = ()
 
 
 @dataclass(frozen=True)

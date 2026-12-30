@@ -49,7 +49,7 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 def test_schema_matches_head_requires_extraction_runs(tmp_path):
     from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
 
-    assert ALEMBIC_HEAD_REVISION == "b9c0d1e2f3a4"
+    assert ALEMBIC_HEAD_REVISION == "c0d1e2f3a4b5"
     assert "extraction_runs" in ENTERPRISE_TABLES
     assert "jobs" in ENTERPRISE_TABLES
     assert "job_outbox" in ENTERPRISE_TABLES
@@ -58,6 +58,7 @@ def test_schema_matches_head_requires_extraction_runs(tmp_path):
     assert "web_auth_attempts" in ENTERPRISE_TABLES
     assert "policy_revisions" in ENTERPRISE_TABLES
     assert "document_issuances" in ENTERPRISE_TABLES
+    assert {"coi_issuance_policies", "document_fingerprint_policies"} <= set(ENTERPRISE_TABLES)
     assert "coi_holders" in ENTERPRISE_TABLES
     engine = init_db(str(tmp_path / "with_runs.db"))
     try:

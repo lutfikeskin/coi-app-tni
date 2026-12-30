@@ -18,16 +18,24 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, literal, or_, select
+from sqlalchemy.orm import Session, defer, joinedload, selectinload
 
 from core.application.artifact_storage import ArtifactStorageError, ArtifactStore
+from core.application.coi_snapshots import PrintedPolicy
 from core.application.document_fingerprints import fingerprint_pdf, pdf_sha256
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
 from core.application.errors import ResourceNotFoundError, UnsupportedMediaError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
-from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
+from core.database import (
+    Artifact,
+    DocumentFingerprintPolicy,
+    DocumentFingerprintRecord,
+    DocumentIssuance,
+    Job,
+    Policy,
+)
 from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
@@ -36,7 +44,7 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 # A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 _CANDIDATE_BATCH = 500
-_KEY_LOOKUP_CHUNK = 500
+_KEY_LOOKUP_CHUNK = 450  # Two indexed lookups per chunk, below SQLite’s 999-parameter limit.
 # Issued documents are a page or two; a longer upload cannot be one of ours.
 MAX_VERIFY_PAGES = 10
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
@@ -66,6 +74,7 @@ class IssuedDocument:
     delivery_count: int = 0
     last_delivered_at: datetime | None = None
     delivery_channels: tuple[str, ...] = ()
+    policies: tuple[PrintedPolicy, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -285,42 +294,83 @@ class DocumentVerificationService:
         # of the document's own keys bounds the work by the document (its text
         # is capped), not by how many policies the tenant has ever had.
         ordered = sorted(keys)
-        known: set[str] = set()
+        record = DocumentFingerprintRecord
+        line = DocumentFingerprintPolicy
+        legacy, printed = set(), set()
         for start in range(0, len(ordered), _KEY_LOOKUP_CHUNK):
-            known.update(
-                self.session.scalars(
-                    select(DocumentFingerprintRecord.policy_number_key)
-                    .where(
-                        DocumentFingerprintRecord.tenant_id == self.tenant_id,
-                        DocumentFingerprintRecord.policy_number_key.in_(
-                            ordered[start : start + _KEY_LOOKUP_CHUNK]
-                        ),
+            chunk = ordered[start : start + _KEY_LOOKUP_CHUNK]
+            statement = (
+                select(record.policy_number_key, literal(False))
+                .where(record.tenant_id == self.tenant_id, record.policy_number_key.in_(chunk))
+                .union(
+                    select(line.policy_number_key, literal(True)).where(
+                        line.tenant_id == self.tenant_id, line.policy_number_key.in_(chunk)
                     )
-                    .distinct()
                 )
             )
-        matched = sorted(known)
-        return DocumentFingerprintRecord.policy_number_key.in_(matched) if matched else None
+            for key, from_line in self.session.execute(statement):
+                (printed if from_line else legacy).add(key)
+        return self._number_match(sorted(legacy), sorted(printed))
+
+    def _number_match(self, legacy, printed):
+        record = DocumentFingerprintRecord
+        conditions = []
+        if legacy:
+            conditions.append(record.policy_number_key.in_(legacy))
+        if printed:
+            line = DocumentFingerprintPolicy
+            conditions.append(
+                record.id.in_(
+                    select(line.fingerprint_id).where(
+                        line.tenant_id == self.tenant_id, line.policy_number_key.in_(printed)
+                    )
+                )
+            )
+        return or_(*conditions) if conditions else None
+
+    def lookup_by_policy_number(self, number: str) -> tuple[IssuedDocument, ...]:
+        """Find recent generated documents. A number alone never proves authenticity."""
+        key = normalize_policy_number_for_matching(number)
+        if not key:
+            return ()
+        record = DocumentFingerprintRecord
+        matches = self.session.scalars(
+            select(record)
+            .options(
+                defer(record.content_text),
+                joinedload(record.policy).load_only(Policy.insured_name, Policy.policy_number),
+                selectinload(record.coi_policies),
+            )
+            .where(record.tenant_id == self.tenant_id, self._number_match([key], [key]))
+            .order_by(record.created_at.desc(), record.id.desc())
+            .limit(10)
+        )
+        return self._issued_documents(matches.all())
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
-        policy = row.policy
-        deliveries = self.session.execute(
+        return self._issued_documents([row])[0]
+
+    def _issued_documents(self, rows) -> tuple[IssuedDocument, ...]:
+        if not rows:
+            return ()
+        doc = DocumentIssuance
+        deliveries = {row.content_sha256: [] for row in rows}
+        for sha, channel, count, last in self.session.execute(
             select(
-                func.count(DocumentIssuance.id),
-                func.max(DocumentIssuance.issued_at),
-            ).where(
-                DocumentIssuance.tenant_id == self.tenant_id,
-                DocumentIssuance.content_sha256 == row.content_sha256,
+                doc.content_sha256,
+                doc.delivery_channel,
+                func.count(doc.id),
+                func.max(doc.issued_at),
             )
-        ).one()
-        channels = self.session.scalars(
-            select(DocumentIssuance.delivery_channel)
-            .where(
-                DocumentIssuance.tenant_id == self.tenant_id,
-                DocumentIssuance.content_sha256 == row.content_sha256,
-            )
-            .distinct()
-        ).all()
+            .where(doc.tenant_id == self.tenant_id, doc.content_sha256.in_(list(deliveries)))
+            .group_by(doc.content_sha256, doc.delivery_channel)
+        ):
+            deliveries[sha].append((channel, count, last))
+        return tuple(self._document(row, deliveries[row.content_sha256]) for row in rows)
+
+    @staticmethod
+    def _document(row, deliveries) -> IssuedDocument:
+        policy = row.policy
         return IssuedDocument(
             fingerprint_id=int(row.id),
             document_kind=str(row.document_kind),
@@ -332,9 +382,10 @@ class DocumentVerificationService:
                 row.policy_number or (policy.policy_number if policy is not None else "") or ""
             ),
             insured_name=str(policy.insured_name or "") if policy is not None else "",
-            delivery_count=int(deliveries[0] or 0),
-            last_delivered_at=deliveries[1],
-            delivery_channels=tuple(sorted(str(channel) for channel in channels)),
+            policies=tuple(PrintedPolicy.from_record(line) for line in row.coi_policies),
+            delivery_count=sum(count for _, count, _ in deliveries),
+            last_delivered_at=max((last for _, _, last in deliveries), default=None),
+            delivery_channels=tuple(sorted(channel for channel, _, _ in deliveries)),
         )
 
 

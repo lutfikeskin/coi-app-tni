@@ -684,6 +684,7 @@ def journey_create_coi(page, journal: Journal, state: dict, folder: Path) -> Non
                 "document_kind": issued.document_kind,
                 "holder_name": issued.holder_name,
                 "delivery_channel": issued.delivery_channel,
+                "slots": [line.slot for line in issued.coi_policies],
             },
         }
     engine.dispose()
@@ -693,6 +694,7 @@ def journey_create_coi(page, journal: Journal, state: dict, folder: Path) -> Non
     )
     journal.require(issued_after == issued_before + 1, "exactly one document issuance recorded")
     latest = record["latest_issuance"] or {}
+    journal.require(latest.get("slots") == ["auto"], "one Auto coverage snapshot recorded")
     journal.require(
         latest.get("document_kind") == "certificate_of_insurance"
         and latest.get("holder_name") == VERIFY_HOLDER,

@@ -9,7 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from core import business_time
-from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
+from core.application.document_issuances import issuance_history, issuance_numbers
 from core.application.dto.reports import (
     AdditionalInterestsReportEstimate,
     AdditionalInterestsReportRequest,
@@ -31,6 +31,7 @@ from core.application.dto.reports import (
     SearchResultsReportEstimate,
     SearchResultsReportRequest,
 )
+from core.application.identity_service import DEFAULT_TENANT_ID
 from core.application.policy_export import build_policy_export_entries
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
@@ -542,15 +543,10 @@ class DatabaseReportService:
 
     def _certificate_issuance_query(self, request: CertificateIssuancesReportRequest):
         # issued_at is naive UTC; the request's days are Eastern calendar days.
-        return (
-            self.session.query(DocumentIssuance, Policy.policy_number, Policy.insured_name)
-            .outerjoin(Policy, Policy.id == DocumentIssuance.policy_id)
-            .filter(
-                DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
-                DocumentIssuance.issued_at >= business_time.start_of_day_utc(request.start),
-                DocumentIssuance.issued_at
-                < business_time.start_of_day_utc(request.end + timedelta(days=1)),
-            )
+        return issuance_history(self.session, tenant_id=DEFAULT_TENANT_ID).filter(
+            DocumentIssuance.issued_at >= business_time.start_of_day_utc(request.start),
+            DocumentIssuance.issued_at
+            < business_time.start_of_day_utc(request.end + timedelta(days=1)),
         )
 
     def count_certificate_issuances(self, request: CertificateIssuancesReportRequest) -> int:
@@ -565,15 +561,15 @@ class DatabaseReportService:
                 "issued_at": business_time.format_datetime(
                     issuance.issued_at, "%Y-%m-%d %H:%M", label=False
                 ),
-                "policy_number": policy_number or "",
-                "insured_name": insured_name or "",
+                "policy_number": issuance_numbers(issuance),
+                "insured_name": issuance.policy.insured_name if issuance.policy else "",
                 "holder_name": issuance.holder_name,
                 "holder_address": issuance.holder_address or "",
                 "interest_type": issuance.interest_type or "",
                 "delivery_channel": issuance.delivery_channel,
                 "issued_by": issuance.actor_email or "",
             }
-            for issuance, policy_number, insured_name in self._certificate_issuance_query(request)
+            for issuance in self._certificate_issuance_query(request)
             .order_by(DocumentIssuance.issued_at.asc(), DocumentIssuance.id.asc())
             .all()
         ]

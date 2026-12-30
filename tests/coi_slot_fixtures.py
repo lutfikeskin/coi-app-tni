@@ -79,7 +79,13 @@ def seed_lines(session, *, prefix="DEMO", slots=("auto", "gl", "cargo"), custome
         policy.coverages = [Coverage(coverage_code=code, **limits) for code, limits in codes]
         session.add(policy)
         session.flush()
-        seed_policy_master_term_and_baseline(session, policy)
+        seed_policy_master_term_and_baseline(
+            session,
+            policy,
+            product_extensions=json.loads(policy.extraction_extras or "{}").get(
+                "product_extensions"
+            ),
+        )
         policies[slot] = policy
     session.flush()
     return policies

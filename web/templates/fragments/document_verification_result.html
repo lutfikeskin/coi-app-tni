@@ -66,7 +66,9 @@
     <div class="admin-card">
       <dl class="admin-kv">
         <div><dt>Document</dt><dd>{{ kind_labels.get(issued.document_kind, issued.document_kind) }}</dd></div>
-        {% if issued.policy_id %}<div><dt>Policy</dt><dd><a class="admin-text-link" href="/database/policies/{{ issued.policy_id }}">{{ issued.policy_number or "Open policy" }}</a>{% if issued.insured_name %} · {{ issued.insured_name }}{% endif %}</dd></div>{% endif %}
+        {% if issued.policies %}
+        {% include "fragments/document_policies.html" %}
+        {% elif issued.policy_id %}<div><dt>Policy</dt><dd><a class="admin-text-link" href="/database/policies/{{ issued.policy_id }}">{{ issued.policy_number or "Open policy" }}</a>{% if issued.insured_name %} · {{ issued.insured_name }}{% endif %}</dd></div>{% endif %}
         <div><dt>Holder / addressee</dt><dd>{{ issued.holder_name }}</dd></div>
         <div><dt>Prepared</dt><dd>{{ issued_label }}{% if issued.prepared_by %} by {{ issued.prepared_by }}{% endif %}</dd></div>
         <div><dt>Delivered</dt><dd>{% if issued.delivery_count %}{% for channel in issued.delivery_channels %}{{ channel_labels.get(channel, channel) }}{% if not loop.last %}, {% endif %}{% endfor %} · {{ issued.delivery_count }} time{{ "" if issued.delivery_count == 1 else "s" }}, last {{ delivered_label }}{% else %}No download or Gmail draft recorded{% endif %}</dd></div>

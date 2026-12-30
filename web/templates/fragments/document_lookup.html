@@ -1,0 +1,13 @@
+{% if matches %}
+<p>Up to 10 most recent matches. Upload the PDF to check authenticity.</p>
+{% for issued in matches %}
+<details class="record-disclosure">
+  <summary>{{ format_date(issued.prepared_at) }} · {{ issued.document_kind | replace("_", " ") | title }} · {{ issued.holder_name }}</summary>
+  <dl class="admin-kv">
+    {% if issued.policies %}{% include "fragments/document_policies.html" %}
+    {% else %}<div><dt>Policy</dt><dd>{{ issued.policy_number }}</dd></div>{% endif %}
+    <div><dt>Times delivered</dt><dd>{{ issued.delivery_count }}</dd></div>
+  </dl>
+</details>
+{% endfor %}
+{% else %}<p>No generated documents found for this policy number.</p>{% endif %}
