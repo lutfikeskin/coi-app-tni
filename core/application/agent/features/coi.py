@@ -22,6 +22,8 @@ from core.application.authorization import Capability
 from core.application.coi_query import holder_names_similar, holder_search_words
 from core.application.coi_slots import SLOT_LABELS
 from core.application.coi_snapshots import printed_limits
+from core.application.coi_sources import source_options, vehicle_policy
+from core.coi_payload import format_coi_vehicle_label
 from core.database import DocumentIssuance
 from modules.coi.holders import build_full_address
 
@@ -422,10 +424,30 @@ def _from_job(comp, args: CoiPrepareInput):
         earlier = collapse_lines(str(req.get("description") or "")).strip()
         if (policy := comp.portfolio.get_policy_by_id(args.policy_id)) is None:
             raise err.ResourceNotFoundError("That policy was not found.")
-        sel = [v for v in policy.vehicles or () if int(v.id) in set(e_vids)]
+        # Reconstruct the prior selection by policy ID. Delivery can advance its version.
+        choices = source_options(comp.portfolio, policy)
+        sources = {
+            slot: source
+            for slot, (pid, _) in (req.get("slot_versions") or {}).items()
+            for source in choices.options.get(slot, ())
+            if source.policy.id == pid
+        }
+        vehicle_source = vehicle_policy(policy, sources)
+        vehicles = {v.id: v for v in vehicle_source.vehicles or ()}
+        sel = [vehicles[vid] for vid in e_vids if vid in vehicles]
+        if len(sel) != len(e_vids):
+            # A download can replace vehicle rows. Use the printed order only to
+            # compare the full standard wording, never to select vehicles for reissue.
+            positions = [
+                (earlier.find(v.vin or format_coi_vehicle_label(v)), v) for v in vehicles.values()
+            ]
+            sel = [v for pos, v in sorted(positions, key=lambda pair: pair[0]) if pos >= 0]
         h_name = str(req.get("holder_name") or "")
-        std = comp.workflow.default_description(policy, e_type, sel, h_name)
-        custom = bool(earlier) and earlier != collapse_lines(std).strip()
+        deductibles = (req.get("comp_deductible") or "", req.get("coll_deductible") or "")
+        std = comp.workflow.default_description(vehicle_source, e_type, sel, h_name, deductibles)
+        custom = bool(earlier) and (
+            len(sel) != len(e_vids) or earlier != collapse_lines(std).strip()
+        )
         desc, wording = (earlier, "copied custom") if custom else (None, "standard")
     coi_type = args.coi_type or e_type
     copied = {"job_uuid": args.from_job_uuid, "coi_type": coi_type, "wording": wording}

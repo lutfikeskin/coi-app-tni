@@ -1121,6 +1121,61 @@ def _generated_job(world, arguments):
     return next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
 
 
+@pytest.mark.parametrize(
+    ("downloaded", "custom"),
+    [(False, None), (True, None), (True, "Coverage applies to local deliveries only.")],
+    ids=["standard", "downloaded", "custom"],
+)
+def test_gl_anchored_reissue_uses_auto_sibling_for_vehicle_wording(world, downloaded, custom):
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    from core.database import Vehicle
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        truck = Vehicle(year=2020, make="Freightliner", vin=TRUCK_VIN)
+        trailer = Vehicle(year=2019, make="Utility", vin=TRAILER_VIN)
+        policies = seed_lines(db, slots=("gl", "auto"), auto_vehicles=[truck, trailer])
+        db.commit()
+        gl_id, auto_id, truck_id = policies["gl"].id, policies["auto"].id, truck.id
+
+    args = {"policy_id": gl_id, "holder_name": HOLDER["name"]}
+    previous = _generated_job(world, {**args, "vehicle_ids": [truck_id], "description": custom})
+    with get_session(world.engine) as db:
+        if downloaded:
+            comp = world.runtime.coi_composition(db, actor=world.context.actor)
+            pdf, _, _, artifact = comp.load_ready_artifact_bytes(previous)
+            comp.record_download(
+                job_uuid=previous, artifact_uuid=artifact, byte_count=len(pdf), content=pdf
+            )
+            db.commit()
+        trailer_id = db.query(Vehicle).filter_by(policy_id=auto_id, vin=TRAILER_VIN).one().id
+
+    service, session, cards, seen = _one_call(
+        world, "coi_prepare", {**args, "from_job_uuid": previous, "vehicle_ids": [trailer_id]}
+    )
+    fields = {f["label"]: f["value"] for f in cards[0]["summary"]["fields"]}
+    assert "Utility" in fields["Vehicles"] and "Freightliner" not in fields["Vehicles"]
+    result = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "r" * 20))
+    assert result["action_status"] == "executed"
+    job_id = next(s["id"] for s in result["sources"] if s["kind"] == "coi_job")
+    with get_session(world.engine) as db:
+        comp = world.runtime.coi_composition(db, actor=world.context.actor)
+        pdf, *_ = comp.load_ready_artifact_bytes(job_id)
+    text = " ".join(PdfReader(BytesIO(pdf)).pages[0].extract_text().split())
+    assert "DEMO-GL" in text and "DEMO-AUTO" in text
+    assert TRUCK_VIN not in text and TRUCK_VIN not in fields["Description"]
+    wording = seen[0]["data"]["copied_from_job"]["wording"]
+    if custom:
+        assert wording == "copied custom"
+        assert fields["Description"] == custom and custom in text
+    else:
+        assert wording == "standard"
+        assert TRAILER_VIN in fields["Description"] and TRAILER_VIN in text
+
+
 def test_job_list_finds_earlier_certificates_and_reissue_copies_type_vehicles_and_wording(world):
     _second_vehicle(world)
     truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))
