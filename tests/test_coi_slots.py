@@ -179,6 +179,54 @@ def test_symmetric_defaults_and_actual_pdf(portfolio, monkeypatch, anchor):
     assert fields["OtherPolicy_CoverageLimitAmount"] == "$150,000 Cargo\n$1,500 Ded"
 
 
+@pytest.mark.parametrize("missing_carrier", [False, True])
+def test_primary_insurer_edits_reach_pdf_without_changing_policy(
+    portfolio, monkeypatch, missing_carrier
+):
+    session = portfolio.session
+    auto = seed_lines(session, slots=("auto",))["auto"]
+    if missing_carrier:
+        auto.carrier_name = auto.naic_number = None
+    original = auto.carrier_name, auto.naic_number
+    edits = {"carrier_name": "Certificate Mutual"}
+    if not missing_carrier:
+        edits["naic_number"] = "98765"
+    prep = _prepare(
+        session,
+        auto,
+        coverage=CoiCoverageFormInput(has_auto_liability=True),
+        insured_overrides=edits,
+    )
+    fields = _fields(monkeypatch, prep)
+    assert fields["Insurer_FullName"] == edits["carrier_name"]
+    assert fields["Insurer_NAICCode"] == edits.get("naic_number", "")
+    assert (auto.carrier_name, auto.naic_number) == original
+
+
+def test_changed_insurer_cannot_reuse_a_previous_preview(portfolio):
+    session = portfolio.session
+    auto = seed_lines(session, slots=("auto",))["auto"]
+    preview = _prepare(session, auto, insured_overrides={"carrier_name": "First Mutual"})
+    with pytest.raises(ConflictError) as exc:
+        CoiCompositionService(session, InMemoryArtifactStore()).generate_single(
+            policy_id=auto.id,
+            holder_name="Acme Logistics",
+            insured_overrides={"carrier_name": "Second Mutual"},
+            idempotency_key="changed-insurer",
+            expected_fingerprint=preview.fingerprint,
+        )
+    assert exc.value.error_code == "coi.preparation_changed"
+
+
+@pytest.mark.parametrize("edit", [{"carrier_name": "Certificate Mutual"}, {"naic_number": "98765"}])
+def test_combining_policies_still_rejects_insurer_edits(portfolio, edit):
+    auto = seed_lines(portfolio.session, slots=("auto", "gl"))["auto"]
+    with pytest.raises(
+        ApplicationValidationError, match="Keep the recorded insured and insurer identity"
+    ):
+        _prepare(portfolio.session, auto, insured_overrides=edit)
+
+
 def test_no_preset_or_template_values_on_standalone_gl(portfolio, monkeypatch):
     gl = seed_lines(portfolio.session, slots=("gl",))["gl"]
     gl.coverages = [c for c in gl.coverages if c.coverage_code in {"GL_OCCURRENCE", "GL_AGGREGATE"}]

@@ -240,6 +240,11 @@ class CoiCompositionService:
                 coverage_input, coi_type=cleaned_type, resolved_payload=payload
             ),
         }
+        if insured_overrides:
+            # Bind certificate-only edits to both preview and job idempotency.
+            request_json["insured_overrides_fingerprint"] = coi_generate_request_fingerprint(
+                self._clean_insured_overrides(insured_overrides)
+            )
         if own_name:
             # Only own-name requests carry the key, so library requests keep their hash.
             request_json["holder_source"] = COI_HOLDER_SOURCE_INSURED

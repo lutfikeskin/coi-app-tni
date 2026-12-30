@@ -347,7 +347,8 @@ _FLAGS = {
 
 def apply_sources(primary, sources, vehicles, payload, coverage):
     """Project only each row's own fields. Keep flat values for workflow validation."""
-    if any(source.policy.id != primary.id for source in sources.values()):
+    combined = any(source.policy.id != primary.id for source in sources.values())
+    if combined:
         original = COIService.build_generation_payload(primary)
         if insured_key(original["insured_name"]) != insured_key(payload["insured_name"]) or any(
             normalized(original[k]) != normalized(payload[k])
@@ -388,17 +389,14 @@ def apply_sources(primary, sources, vehicles, payload, coverage):
         values = {key: data.get(key, "") for key in _LINE_FIELDS[slot]}
         payload.update(values)
         addl, waiver = line_codes(slot, data, payload["coi_type"], coverage.line_overrides)
+        # Combined certificates keep each policy's own insurer identity.
+        insurer = data if combined else payload
         lines[slot] = {
-            **{
-                key: data[key]
-                for key in (
-                    "carrier_name",
-                    "naic_number",
-                    "policy_number",
-                    "effective_date",
-                    "expiration_date",
-                )
-            },
+            "carrier_name": insurer["carrier_name"],
+            "naic_number": insurer["naic_number"],
+            "policy_number": data["policy_number"],
+            "effective_date": data["effective_date"],
+            "expiration_date": data["expiration_date"],
             **values,
             "addl_insd": addl,
             "subr_wvd": waiver,
