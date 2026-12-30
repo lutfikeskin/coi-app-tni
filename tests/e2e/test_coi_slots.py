@@ -8,7 +8,7 @@ from pypdf import PdfReader
 from sqlalchemy import create_engine
 
 from core import business_time
-from core.database import AdditionalInterest, CoiHolder, DocumentIssuance
+from core.database import AdditionalInterest, CoiHolder, DocumentIssuance, Policy
 from core.platform.unit_of_work import UnitOfWork
 from tests.coi_slot_fixtures import seed_lines
 
@@ -32,6 +32,7 @@ def test_combined_certificate(admin_page, base_url, e2e_env, tmp_path):
         expired_id = expired.id
         cid = policies["auto"].customer_id
         pid = policies["auto"].id
+        initial_version = policies["auto"].version
         auto_only = seed_lines(uow.session, prefix="SOLO", slots=("auto",))["auto"].id
         uow.session.add(
             CoiHolder(
@@ -129,6 +130,11 @@ def test_combined_certificate(admin_page, base_url, e2e_env, tmp_path):
     with UnitOfWork(engine) as uow:
         assert uow.session.query(DocumentIssuance).filter_by(policy_id=pid).count() == 1
         assert uow.session.query(AdditionalInterest).filter_by(policy_id=pid).one().name == holder
+        assert uow.session.get(Policy, pid).version == initial_version + 1
+    with page.expect_download(lambda d: "/coi/create/jobs/" in d.url) as repeated:
+        page.get_by_role("button", name="Download PDF", exact=True).click()
+    assert repeated.value.url == download.value.url
+    assert repeated.value.path().read_bytes() == (tmp_path / "certificate.pdf").read_bytes()
     capture("04-delivered")
     page.goto(f"{base_url}/coi/create?policy_id={expired_id}")
     expect(page.get_by_role("alert").filter(has_text="Policy expired on")).to_be_visible()

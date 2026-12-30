@@ -8,7 +8,7 @@ import json
 import logging
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.artifact_storage import ArtifactStore
 from core.application.coi_coverage_overrides import (
     CoiCoverageFormInput,
@@ -31,11 +32,13 @@ from core.application.coi_own_name import (
 )
 from core.application.coi_physical_damage import resolve_lienholder_input
 from core.application.coi_query import normalize_holder_names
+from core.application.coi_slots import evaluate_policy_coi_eligibility
 from core.application.coi_sources import (
     apply_sources,
     preparation_changed,
     resolve_coverage,
     selected_sources,
+    source_options,
     vehicle_policy,
 )
 from core.application.coi_workflow import (
@@ -70,6 +73,7 @@ from core.application.job_operations import JobOperationsService
 from core.application.policy_service_support import policy_contact_email
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
+from core.collection_compare import coverage_compare_sig, driver_compare_sig, vehicle_compare_sig
 from core.database import Artifact, Job
 from core.telemetry import TelemetryService
 from modules.coi import COIGenerator
@@ -274,21 +278,31 @@ class CoiCompositionService:
         holder_overrides: dict | None = None,
         expected_fingerprint: str | None = None,
         holder_source: str = "",
+        download: bool = False,
     ) -> CoiGenerateOutcome:
         key = self._require_idempotency_key(idempotency_key)
-        try:
-            preparation = self.prepare_single(
-                policy_id=policy_id,
-                holder_name=holder_name,
-                coi_type=coi_type,
-                desc_font_size=desc_font_size,
-                coverage=coverage,
-                description=description,
-                vehicle_ids=vehicle_ids,
-                insured_overrides=insured_overrides,
-                holder_overrides=holder_overrides,
-                holder_source=holder_source,
+        inputs = {
+            "policy_id": policy_id,
+            "holder_name": holder_name,
+            "coi_type": coi_type,
+            "desc_font_size": desc_font_size,
+            "coverage": coverage,
+            "description": description,
+            "vehicle_ids": vehicle_ids,
+            "insured_overrides": insured_overrides,
+            "holder_overrides": holder_overrides,
+            "holder_source": holder_source,
+        }
+        download_input = None
+        if download and expected_fingerprint:
+            download_input = coi_generate_request_fingerprint(
+                {**inputs, "coverage": asdict(coverage) if coverage else None}
             )
+            replay = self._completed_download(key, expected_fingerprint, download_input)
+            if replay:
+                return replay
+        try:
+            preparation = self.prepare_single(**inputs)
         except ApplicationValidationError as exc:
             if exc.error_code == "coi.source_unavailable":
                 raise preparation_changed() from exc
@@ -312,7 +326,71 @@ class CoiCompositionService:
                 desc_font_size=int(desc_font_size),
                 warnings=validation.warnings,
                 selected_vehicle_count=len(preparation.selected_vehicles),
+                download_input=download_input,
             ),
+        )
+
+    def _completed_download(self, key, preview, download_input):
+        # A native download leaves the old preview and versioned source keys in the form.
+        job = (
+            self.session.query(Job)
+            .filter_by(
+                actor_user_id=self.actor.user_id if self.actor else None,
+                idempotency_key=key,
+                request_fingerprint=preview,
+                job_type=COI_GENERATE_PDF_JOB_TYPE,
+                status=JobStatus.SUCCEEDED.value,
+            )
+            .one_or_none()
+        )
+        if job is None or not job.result_summary_json.get("download_state"):
+            return None
+        summary = job.result_summary_json
+        if (
+            download_input != summary["download_input"]
+            or self._download_state(job) != summary["download_state"]
+        ):
+            raise preparation_changed()
+        detail = self._job_to_read(job)
+        if not detail.artifact_ready:
+            raise preparation_changed()
+        return CoiGenerateOutcome(
+            validation=CoiValidationResult(warnings=detail.warnings), job=detail
+        )
+
+    def _download_state(self, job):
+        """Only this delivery's interest addition may advance the primary version."""
+        request = job.request_json
+        primary = self.portfolio.get_policy_by_id(request["policy_id"])
+        if (
+            primary is None
+            or primary.version != job.result_summary_json["policy_version"] + 1
+            or evaluate_policy_coi_eligibility(primary, business_time.today()).reason
+        ):
+            return None
+        choices = source_options(self.portfolio, primary)
+        policies = {primary.id: primary}
+        for slot, (policy_id, version) in request["slot_versions"].items():
+            if policy_id == primary.id:
+                continue
+            source = next(
+                (s for s in choices.options.get(slot, ()) if s.policy.id == policy_id), None
+            )
+            if source is None or source.policy.version != version:
+                return None
+            policies[policy_id] = source.policy
+
+        # Canonical interest writes can replace child IDs. Compare their actual contents.
+        return coi_generate_request_fingerprint(
+            {
+                str(policy.id): {
+                    "policy": self.workflow.build_generation_payload(policy),
+                    "vehicles": sorted(map(vehicle_compare_sig, policy.vehicles)),
+                    "drivers": sorted(map(driver_compare_sig, policy.drivers)),
+                    "coverages": sorted(map(coverage_compare_sig, policy.coverages)),
+                }
+                for policy in policies.values()
+            }
         )
 
     def generate_bulk(
@@ -942,12 +1020,19 @@ class CoiCompositionService:
             if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
             else "single_pdf"
         )
-        self.record_generated_interests_for_job(
+        results = self.record_generated_interests_for_job(
             job_uuid,
             delivered_sha256=self.delivered_hashes(job_uuid, content) if content else None,
             correlation_id=correlation_id,
             delivery_channel=delivery_channel,
         )
+        if delivery_channel == "single_pdf" and any(result.created for result in results):
+            job = self._visible_coi_job(job_uuid)
+            if job and job.result_summary_json.get("download_input"):
+                job.result_summary_json = {
+                    **job.result_summary_json,
+                    "download_state": self._download_state(job),
+                }
         self.delivery.record_coi_audit(
             "coi.downloaded",
             "success",
@@ -1319,6 +1404,7 @@ class CoiCompositionService:
         desc_font_size: int,
         warnings: tuple[str, ...],
         selected_vehicle_count: int = 0,
+        download_input: str | None = None,
     ) -> None:
         claim = self.operations.claim(job.job_uuid, lease_owner=self.worker_id)
         if claim is None:
@@ -1390,6 +1476,11 @@ class CoiCompositionService:
             self.operations.mark_succeeded(
                 claim,
                 result_summary={
+                    **(
+                        {"download_input": download_input, "policy_version": policy.version}
+                        if download_input
+                        else {}
+                    ),
                     "policy_id": int(policy.id),
                     "policy_number": str(
                         payload.get("policy_number") or policy.policy_number or ""

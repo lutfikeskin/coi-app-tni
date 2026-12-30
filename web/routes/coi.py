@@ -1280,6 +1280,7 @@ def create_coi_generate(
                     )
                 outcome = composition.generate_single(
                     expected_fingerprint=preview_fingerprint or None,
+                    download=delivery_action == "download",
                     policy_id=parsed_id,
                     holder_name="" if own_name else holders[0],
                     holder_source=page_holder_source,

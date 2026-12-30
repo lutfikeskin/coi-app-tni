@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 from datetime import timedelta
 
 import fitz
@@ -21,7 +22,7 @@ from core.application.coi_slots import (
 )
 from core.application.coi_sources import source_options
 from core.application.errors import ApplicationValidationError, ConflictError
-from core.database import Account, Coverage, Policy, Vehicle, init_db
+from core.database import Account, AdditionalInterest, Coverage, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
 from modules.coi.generator import COIGenerator
 from tests.coi_slot_fixtures import seed_lines
@@ -492,6 +493,78 @@ def test_physical_damage_sibling_uses_own_schedule_and_cannot_share_cargo_row(
     assert fields["OtherPolicy_PolicyNumberIdentifier"] == damage.policy_number
     assert "$725" in fields["OtherPolicy_CoverageLimitAmount"]
     assert "$2" not in fields["OtherPolicy_CoverageLimitAmount"]
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_repeat_download_reuses_only_the_unchanged_certificate(portfolio, combined, monkeypatch):
+    session = portfolio.session
+    policies = seed_lines(session, slots=("auto", "gl") if combined else ("auto",))
+    auto = policies["auto"]
+    engine = session.get_bind()
+    pid, version = auto.id, auto.version
+    expiration = auto.expiration_date
+    target_id = policies["gl" if combined else "auto"].id
+    form = {
+        "policy_id": str(pid),
+        "holder": "Acme Logistics",
+        "idempotency_key": "repeat-download",
+        "delivery_action": "download",
+    }
+    if combined:
+        keys = _prepare(session, auto).request_json["coverage_sources"]
+        form.update({f"{slot}_source": key for slot, key in keys.items()})
+    else:
+        form["has_auto_liability"] = "on"
+    portfolio.commit()
+    user = _session(engine)
+    form["_csrf"] = user.csrf_token
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", user.raw_token)
+        preview = client.post("/coi/create/preview", data=form)
+        assert preview.status_code == 200
+        form["preview_fingerprint"] = re.search(
+            r'name="preview_fingerprint" value="([^"]+)"', preview.text
+        ).group(1)
+
+        def download(**changes):
+            return client.post("/coi/create/generate", data={**form, **changes})
+
+        first = download()
+        assert first.status_code == 200 and first.content.startswith(b"%PDF")
+        with UnitOfWork(engine) as uow:
+            assert uow.session.get(Policy, pid).version == version + 1
+            assert uow.session.query(AdditionalInterest).filter_by(policy_id=pid).count() == 1
+
+        second = download()
+        assert second.status_code == 200 and second.url == first.url
+        assert second.content == first.content
+        assert download(holder="Beta Brokers").status_code == 409
+        assert download(description="Different certificate").status_code == 409
+        assert download(idempotency_key="different-key").status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr(business_time, "today", lambda: expiration + timedelta(days=1))
+            assert download().status_code == 409
+
+        # A change to a child row must invalidate the artifact even without a version bump.
+        with UnitOfWork(engine) as uow:
+            target = uow.session.get(Policy, target_id)
+            if combined:
+                target.coverages[0].per_occurrence = 900_000
+            else:
+                target.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
+            uow.commit()
+        assert download().status_code == 409
+        with UnitOfWork(engine) as uow:
+            target = uow.session.get(Policy, target_id)
+            if combined:
+                target.coverages[0].per_occurrence = 500_000
+            else:
+                target.vehicles.clear()
+            target.carrier_name = "Changed Mutual"
+            target.version += 1
+            uow.commit()
+        assert download().status_code == 409
+        assert download(holder="Beta Brokers").status_code == 409
 
 
 def test_customer_url_rechecks_every_version_and_expiration(portfolio):
