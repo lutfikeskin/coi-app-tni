@@ -8,6 +8,7 @@ from functools import lru_cache
 import pypdf
 
 from core import business_time
+from core.application.coi_slots import allocate_insurer_letters, line_codes
 from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
@@ -18,15 +19,83 @@ from modules.coi.constants import (
 from policyextract.ontology.display import format_limit_for_pdf
 
 
-def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
-    """ACORD GL row checkboxes when general liability is selected."""
+def _gl_acord_indicators(has_gl: bool, data=None) -> dict[str, str]:
     if not has_gl:
         return {}
-    return {
-        "GL_CoverageIndicator": "/1",
-        "GL_OccurrenceIndicator": "/1",
-        "GL_AggregatePerPolicyIndicator": "/1",
-    }
+    data = data or {}
+    indicators = {"GL_CoverageIndicator": "/1"}
+    trigger = {"occurrence": "GL_OccurrenceIndicator", "claims_made": "GL_ClaimsMadeIndicator"}.get(
+        data.get("gl_trigger", "occurrence")
+    )
+    aggregate = {
+        "policy": "GL_AggregatePerPolicyIndicator",
+        "project": "GL_AggregatePerProjectIndicator",
+        "location": "GL_AggregatePerLocationIndicator",
+        "other": "GL_AggregateOtherIndicator",
+    }.get(data.get("gl_aggregate_per", "policy"))
+    if trigger:
+        indicators[trigger] = "/1"
+    if aggregate:
+        indicators[aggregate] = "/1"
+        if aggregate == "GL_AggregateOtherIndicator":
+            indicators["GL_AggregateOtherText"] = data.get("gl_aggregate_other") or ""
+    return indicators
+
+
+def _line_fields(lines, letters, coi_type):
+    """ACORD 25 has one vehicle row, one Other row, and no ADDL INSD cell for WC."""
+    fields = {}
+    for letter in "ABCDEF":
+        source = next((lines[k] for k, v in letters.items() if v == letter), {})
+        fields[f"Insurer_Name_{letter}"] = source.get("carrier_name") or ""
+        fields[f"Insurer_NAIC_{letter}"] = source.get("naic_number") or ""
+    for slot, row in (
+        ("gl", "GL"),
+        ("auto" if "auto" in lines else "ntl", "Auto"),
+        ("umbrella", "Excess"),
+        ("wc", "WC"),
+        ("cargo" if "cargo" in lines else "physical_damage", "Other"),
+    ):
+        line = lines.get(slot, {})
+        fields[f"Insurer_{row}"] = letters.get(slot, "")
+        addl, waiver = line_codes(slot, line, coi_type, {})
+        if row != "WC":
+            fields[f"AddlInsd_{row}"] = line.get("addl_insd", addl) if line else ""
+        fields[f"SubrWvd_{row}"] = line.get("subr_wvd", waiver) if line else ""
+        for name, key, other in (
+            ("PolicyNumber", "policy_number", "Cargo_PolicyNumber"),
+            ("EffectiveDate", "effective_date", "Cargo_Effective"),
+            ("ExpirationDate", "expiration_date", "Cargo_Expires"),
+        ):
+            value = line.get(key)
+            if isinstance(value, (date, datetime)):
+                value = value.strftime("%m/%d/%Y")
+            fields[other if row == "Other" else f"{name}_{row}"] = value or ""
+    umbrella = lines.get("umbrella", {})
+    wc = lines.get("wc", {})
+    auto = lines.get("auto", {})
+    split = auto.get("auto_split") or {}
+    fields.update(
+        Limit_Auto_BIPerson=format_limit_for_pdf(split.get("bi_person")),
+        Limit_Auto_BIAccident=format_limit_for_pdf(split.get("bi_accident")),
+        Limit_Auto_PD=format_limit_for_pdf(split.get("pd_accident")),
+        Umbrella_Indicator="/1" if umbrella.get("umbrella_type") == "umbrella" else "/Off",
+        Excess_Indicator="/1" if umbrella.get("umbrella_type") == "excess" else "/Off",
+        Limit_Excess_Occurrence=umbrella.get("umbrella_occurrence", ""),
+        Limit_Excess_Aggregate=umbrella.get("umbrella_aggregate", ""),
+        Limit_WC_Accident=wc.get("wc_accident", ""),
+        Limit_WC_Employee=wc.get("wc_employee", ""),
+        Limit_WC_Policy=wc.get("wc_policy", ""),
+    )
+    for symbol, name in {
+        "1": "AnyAuto",
+        "2": "AllOwnedAutos",
+        "7": "ScheduledAutos",
+        "8": "HiredAutos",
+        "9": "NonOwnedAutos",
+    }.items():
+        fields[f"Auto_{name}"] = "/1" if symbol in auto.get("auto_symbols", ()) else "/Off"
+    return fields
 
 
 def _format_cargo_box_label(has_cargo: bool, has_reefer: bool) -> str:
@@ -71,12 +140,6 @@ def _format_ntl_csl_text(raw_limit: str, clean_limit_fn) -> str:
     return display.removesuffix(" CSL")
 
 
-# The Automobile Liability section's blank "Other" line (first column), which
-# NTL / Bobtail uses: tick its box and write the coverage name beside it.
-AUTO_OTHER_INDICATOR_FIELD = "F[0].P1[0].Vehicle_OtherCoveredAutoIndicator_A[0]"
-AUTO_OTHER_DESCRIPTION_FIELD = "F[0].P1[0].Vehicle_OtherCoveredAutoDescription_A[0]"
-# The ACORD 25 template ships with SCHEDULED AUTOS ticked.
-AUTO_SCHEDULED_INDICATOR_FIELD = "F[0].P1[0].Vehicle_ScheduledAutosIndicator_A[0]"
 AUTO_OTHER_DESCRIPTION_MAX_FONT_SIZE = 8.0
 
 
@@ -439,8 +502,9 @@ def _resolve_gl_limits(policy_data: dict, clean_limit_fn) -> dict[str, str]:
             "products_agg": "",
         }
 
-    if (policy_data.get("line_sources") or {}).get("gl"):
-        # Only print the limits actually recorded for a supplemental policy.
+    if policy_data.get("gl_policy_backed") or (policy_data.get("line_sources") or {}).get("gl"):
+        # No default sub-limits on a recorded policy or an explicit manual selection.
+        policy_data = (policy_data.get("line_sources") or {}).get("gl", policy_data)
         return {
             key: clean_limit_fn(policy_data.get(field) or "")
             for key, field in (
@@ -544,17 +608,22 @@ class COIGenerator:
             has_auto = bool(policy_data.get("has_auto_liability"))
             gl_limits = _resolve_gl_limits(policy_data, clean_limit)
 
-            cargo_limit = clean_limit(policy_data.get("cargo_limit", ""))
-            cargo_ded = clean_limit(policy_data.get("cargo_deductible", ""))
+            sources = policy_data.get("line_sources") or {}
+            cargo = sources.get("cargo", policy_data)
+            damage = sources.get("physical_damage", policy_data)
+            ntl = sources.get("ntl", policy_data)
+            auto = sources.get("auto", policy_data)
+            cargo_limit = clean_limit(cargo.get("cargo_limit", ""))
+            cargo_ded = clean_limit(cargo.get("cargo_deductible", ""))
             want_cargo = policy_data.get("has_cargo")
             if want_cargo is None:
                 has_cargo = bool(cargo_limit)
             else:
                 has_cargo = bool(want_cargo) and bool(cargo_limit)
 
-            reefer_limit = clean_limit(policy_data.get("reefer_limit", ""))
-            reefer_ded = clean_limit(policy_data.get("reefer_deductible", ""))
-            want_reefer = policy_data.get("has_reefer")
+            reefer_limit = clean_limit(cargo.get("reefer_limit", ""))
+            reefer_ded = clean_limit(cargo.get("reefer_deductible", ""))
+            want_reefer = cargo.get("has_reefer")
             if want_reefer is None:
                 has_reefer = bool(reefer_limit)
             else:
@@ -563,20 +632,13 @@ class COIGenerator:
             # COI type drives ADDL INSD column + Cargo/Comp-Coll swap.
             coi_type = policy_data.get("coi_type", "Additional Insured")
             is_lienholder = coi_type == "Lienholder"
-            # Certificate Holder COIs mark existing coverage rows as "N" in the
-            # ADDL INSD column, matching ACORD boolean-code behavior.
-            if coi_type == "Certificate Holder":
-                addl_y = "N"
-            else:
-                addl_y = "Y"
-
             if is_lienholder or policy_data.get("include_physical_damage"):
                 # Physical damage uses the Other Policy row, which is shared with cargo.
                 has_cargo = False
                 has_reefer = False
                 has_comp_coll = True
-                comp_ded = clean_limit(policy_data.get("comp_deductible", ""))
-                coll_ded = clean_limit(policy_data.get("coll_deductible", ""))
+                comp_ded = clean_limit(damage.get("comp_deductible", ""))
+                coll_ded = clean_limit(damage.get("coll_deductible", ""))
             else:
                 has_comp_coll = False
                 comp_ded = ""
@@ -584,10 +646,10 @@ class COIGenerator:
                 if not has_cargo:
                     has_reefer = False
 
-            raw_ntl_limit = policy_data.get("non_trucking_liability_limit", "")
+            raw_ntl_limit = ntl.get("non_trucking_liability_limit", "")
             ntl_limit_display = _format_ntl_limit_text(raw_ntl_limit, clean_limit)
             ntl_label = (
-                str(policy_data.get("non_trucking_liability_label") or "").strip()
+                str(ntl.get("non_trucking_liability_label") or "").strip()
                 or "Non-Trucking Liability"
             )
             want_ntl = policy_data.get("has_non_trucking_liability")
@@ -602,12 +664,10 @@ class COIGenerator:
             # so NTL is disclosed in Remarks instead.
             ntl_in_auto = has_ntl and not has_auto
             ntl_in_description = has_ntl and has_auto
-            auto_row = has_auto or ntl_in_auto
-            has_other = has_cargo or has_comp_coll
             if ntl_in_auto:
                 auto_csl = _format_ntl_csl_text(raw_ntl_limit, clean_limit)
             elif has_auto:
-                auto_csl = clean_limit(policy_data.get("liability_limit", ""))
+                auto_csl = clean_limit(auto.get("liability_limit", ""))
             else:
                 auto_csl = ""
 
@@ -628,22 +688,20 @@ class COIGenerator:
             other_policy_right_text = other_policy_plan.right_text
             cargo_limit_field = other_policy_plan.cargo_limit_field
 
-            sources = policy_data.get("line_sources") or {}
-            gl_policy = sources.get("gl", policy_data)
-            ntl_policy = sources.get("ntl", policy_data)
-            auto_policy = ntl_policy if ntl_in_auto else policy_data
-            insurers = {}
-
-            def issuer(source):
-                identity = (source.get("carrier_name", ""), source.get("naic_number", ""))
-                if identity not in insurers:
-                    insurers[identity] = chr(ord("A") + len(insurers))
-                return insurers[identity]
-
-            if has_other or has_auto or not sources:
-                issuer(policy_data)
-            auto_letter = issuer(auto_policy) if auto_row else ""
-            gl_letter = issuer(gl_policy) if has_gl else ""
+            lines = dict(sources)
+            for slot, enabled in (
+                ("gl", has_gl),
+                ("auto", has_auto),
+                ("cargo", has_cargo),
+                ("physical_damage", has_comp_coll),
+                ("ntl", has_ntl),
+            ):
+                if enabled:
+                    lines.setdefault(slot, policy_data)
+            letters = allocate_insurer_letters(lines)
+            ntl_policy = lines.get("ntl", {})
+            if lines.get("auto", {}).get("auto_split"):
+                auto_csl = ""
             desc_lines = []
 
             if policy_data.get("vehicle_list_str"):
@@ -667,7 +725,7 @@ class COIGenerator:
                     expiration_date_str=fmt_date(ntl_policy.get("expiration_date")),
                 )
                 if "ntl" in sources:
-                    ntl_desc_line = f"Insurer {issuer(ntl_policy)} — {ntl_desc_line}"
+                    ntl_desc_line = f"Insurer {letters['ntl']} — {ntl_desc_line} · ADDL INSD {ntl_policy.get('addl_insd', '')} · SUBR WVD {ntl_policy.get('subr_wvd', '')}"
                 existing_desc_lower = "\n".join(desc_lines).lower()
                 if "ntl" in sources or not (
                     ntl_label.lower() in existing_desc_lower
@@ -681,21 +739,7 @@ class COIGenerator:
                 wrapped_lines.extend(line.splitlines() or [line])
             full_description = "\n".join(wrapped_lines)
 
-            fields = {
-                "F[0].P1[0].Form_CompletionDate_A[0]": business_time.today().strftime("%m/%d/%Y")
-            }
-
-            fields["F[0].P1[0].GeneralLiability_InsurerLetterCode_A[0]"] = gl_letter
-            fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = auto_letter
-            if ntl_in_auto:
-                fields[AUTO_OTHER_INDICATOR_FIELD] = "/1"
-                fields[AUTO_OTHER_DESCRIPTION_FIELD] = ntl_label
-                fields[AUTO_SCHEDULED_INDICATOR_FIELD] = "/Off"
-
-            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = (
-                issuer(policy_data) if has_other else ""
-            )
-
+            fields = {}
             insured_block = _layout_insured_block(policy_data)
 
             if has_cargo:
@@ -710,24 +754,16 @@ class COIGenerator:
                 other_box_label = ""
 
             data_map = {
-                **{f"Insurer_Name_{letter}": name for (name, _), letter in insurers.items()},
-                **{f"Insurer_NAIC_{letter}": naic for (_, naic), letter in insurers.items()},
-                "PolicyNumber_GL": gl_policy.get("policy_number", "") if has_gl else "",
-                "EffectiveDate_GL": fmt_date(gl_policy.get("effective_date")) if has_gl else "",
-                "ExpirationDate_GL": fmt_date(gl_policy.get("expiration_date")) if has_gl else "",
+                **_line_fields(lines, letters, coi_type),
+                "Document_Date": business_time.today().strftime("%m/%d/%Y"),
+                "Auto_OtherCoveredAuto": "/1" if ntl_in_auto else "/Off",
+                "Auto_OtherText": ntl_label if ntl_in_auto else "",
                 "Limit_GL_Occurrence": gl_limits["occurrence"],
                 "Limit_GL_FireDamage": gl_limits["fire_damage"],
                 "Limit_GL_MedExp": gl_limits["med_exp"],
                 "Limit_GL_PersonalAdv": gl_limits["personal_adv"],
                 "Limit_GL_GeneralAggregate": gl_limits["general_aggregate"],
                 "Limit_GL_ProductsAgg": gl_limits["products_agg"],
-                "PolicyNumber_Auto": auto_policy.get("policy_number", "") if auto_row else "",
-                "EffectiveDate_Auto": fmt_date(auto_policy.get("effective_date"))
-                if auto_row
-                else "",
-                "ExpirationDate_Auto": fmt_date(auto_policy.get("expiration_date"))
-                if auto_row
-                else "",
                 "Limit_Auto_Combined": auto_csl,
                 **insured_block,
                 "Insured_City": policy_data.get("insured_city", ""),
@@ -741,19 +777,7 @@ class COIGenerator:
                 "Holder_Description": full_description,
                 "Cargo_Box": other_box_label,
                 "Cargo_Limit": cargo_limit_field,
-                "Cargo_Effective": fmt_date(policy_data.get("effective_date")) if has_other else "",
-                "Cargo_Expires": fmt_date(policy_data.get("expiration_date")) if has_other else "",
-                "Cargo_PolicyNumber": policy_data.get("policy_number", "") if has_other else "",
-                # ADDL INSD column codes — "N" for Certificate Holder rows, "Y" otherwise.
-                "AddlInsd_GL": addl_y if has_gl else "",
-                "AddlInsd_Auto": addl_y if auto_row else "",
-                "AddlInsd_Other": addl_y if has_other else "",
-                "AddlInsd_Excess": "",
-                # SUBR WVD column — "N" when coverage is selected; blank when omitted.
-                "SubrWvd_GL": "N" if has_gl else "",
-                "SubrWvd_Auto": "N" if auto_row else "",
-                "SubrWvd_Other": "N" if has_other else "",
-                **_gl_acord_indicators(has_gl),
+                **_gl_acord_indicators(has_gl, lines.get("gl")),
             }
 
             for key, val in data_map.items():
@@ -784,7 +808,7 @@ class COIGenerator:
                             widget.text_fontsize = desc_font_size
                             widget.update()
                         elif ntl_in_auto and _widget_name_matches(
-                            wname, AUTO_OTHER_DESCRIPTION_FIELD.removeprefix("F[0].P1[0].")
+                            wname, field_map["Auto_OtherText"].removeprefix("F[0].P1[0].")
                         ):
                             # The coverage-name line is narrow; shrink the name to fit.
                             widget.text_fontsize = _fit_font_size(

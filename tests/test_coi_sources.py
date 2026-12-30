@@ -241,7 +241,8 @@ def test_form_fields_link_each_policy_to_the_right_letter_and_row(setup, monkeyp
         pdf = COIGenerator().generate_coi(prepared.payload, prepared.holder)
         with fitz.open("pdf", pdf) as document:
             fields = {w.field_name.split(".")[-1]: w.field_value for w in document[0].widgets()}
-        assert fields["OtherPolicy_InsurerLetterCode_A[0]"] == "A"
+        assert fields["GeneralLiability_InsurerLetterCode_A[0]"] == "A"
+        assert fields["OtherPolicy_InsurerLetterCode_A[0]"] == "B"
         assert fields["OtherPolicy_PolicyNumberIdentifier_A[0]"] == "SYN-PD"
         assert fields["Policy_GeneralLiability_PolicyNumberIdentifier_A[0]"] == "SYN-GL"
         gl = fields["GeneralLiability_InsurerLetterCode_A[0]"]
@@ -311,6 +312,13 @@ def test_source_choices_are_rendered_and_survive_vehicle_reselection(setup):
         for key in (coverage.ntl_source, coverage.gl_source):
             assert f'value="{key}" selected' in response.text
         assert 'value="$1,000" readonly' in response.text
+        data["coi_type"] = "Lienholder"
+        del data["include_physical_damage"]
+        lienholder = client.post("/coi/create/compose-defaults", data=data)
+        assert lienholder.status_code == 200
+        assert 'name="physical_damage_addl_insd"' in lienholder.text
+        assert 'name="physical_damage_subr_wvd"' in lienholder.text
+        assert 'name="include_physical_damage"' not in lienholder.text
 
 
 @pytest.mark.parametrize("edited", [False, True])

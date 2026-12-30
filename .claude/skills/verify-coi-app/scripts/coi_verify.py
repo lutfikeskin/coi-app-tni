@@ -623,6 +623,8 @@ def journey_create_coi(page, journal: Journal, state: dict, folder: Path) -> Non
     expect(results).to_contain_text(VERIFY_POLICY)
     results.locator(".coi-combobox-option", has_text=VERIFY_POLICY).first.click()
     expect(page.locator(".coi-selected-value")).to_contain_text(VERIFY_POLICY)
+    expect(page.locator('[name="has_general_liability"]')).not_to_be_checked()
+    expect(page.locator(".coi-insurer-letter")).to_have_text("Insurer A")
     journal.capture("policy-chosen", f"policy combobox chose {VERIFY_POLICY}")
 
     holder = page.locator("#coi-holder-query")

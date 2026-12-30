@@ -147,12 +147,28 @@ def test_gmail_draft_opens_new_tab_and_keeps_edited_certificate(gmail_browser_ap
     assert calls[0]["cc"] == "customer@example.com"
     assert calls[0]["attachment_bytes"].startswith(b"%PDF-")
     assert "Edited Certificate Company" in calls[0]["subject"]
-    # The source page is unchanged: another click reopens the same draft.
+    # A completed draft is already available. Reopening it must not submit
+    # the original preview for generation after recording the holder.
+    generations = []
+    page.on(
+        "request",
+        lambda r: generations.append(r) if r.url.endswith("/coi/create/generate") else None,
+    )
     with page.context.expect_page() as reopened:
         page.get_by_role("button", name="Gmail Draft", exact=True).click()
     expect(reopened.value).to_have_url(gmail.url)
-    assert len(calls) == 1
+    assert len(calls) == 1 and not generations
     _capture(page, "gmail-single-source")
+
+    # Editing the certificate starts a new request with a fresh preview.
+    _edit(page, "#insured-name", "Updated Certificate Company")
+    with page.context.expect_page() as updated:
+        page.get_by_role("button", name="Gmail Draft", exact=True).click()
+    expect(updated.value).to_have_url(
+        "https://mail.google.com/mail/?authuser=operator@example.com#inbox?compose=message-2"
+    )
+    assert len(calls) == 2 and len(generations) == 1
+    assert "Updated Certificate Company" in calls[1]["subject"]
     assert errors == []
 
 

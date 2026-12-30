@@ -28,6 +28,7 @@ from core.application.dto.coi import (
     CoiPageRead,
     CoiPolicyContext,
     CoiPreviewRead,
+    CoiSlot,
     CoiVehicleOption,
 )
 from core.application.dto.policies import PolicySummary
@@ -121,6 +122,11 @@ class CoiComposeView:
     has_reefer: bool
     reefer_limit: str
     reefer_deductible: str
+    slots: tuple[CoiSlot, ...]
+    exclusions: tuple[str, ...]
+    simple_auto: bool
+    own_damage: bool
+    recorded_gl: bool
     ntl_options: tuple[tuple[str, str], ...]
     gl_options: tuple[tuple[str, str], ...]
     ntl_source: str
@@ -211,6 +217,7 @@ class CreateCoiView:
     search_results: tuple[CoiSearchResultView, ...]
     search_total: int
     compose: CoiComposeView | None
+    customer_choices: tuple[tuple[int, str], ...]
     missing_policy: bool
     notice: str
     page_note: str
@@ -693,6 +700,7 @@ def present_create_coi(
             else len(search_results)
         ),
         compose=compose_view,
+        customer_choices=page.customer_choices,
         missing_policy=page.missing_policy,
         notice=notice or page.notice or "",
         page_note=("Generate a Certificate of Insurance using data from an existing policy."),
@@ -871,6 +879,11 @@ def _present_compose(
         has_reefer=defaults.has_reefer,
         reefer_limit=defaults.reefer_limit,
         reefer_deductible=defaults.reefer_deductible,
+        slots=defaults.slots,
+        exclusions=defaults.exclusions,
+        simple_auto=defaults.simple_auto,
+        own_damage=defaults.own_damage,
+        recorded_gl=defaults.recorded_gl,
         ntl_options=defaults.ntl_options,
         gl_options=defaults.gl_options,
         ntl_source=defaults.ntl_source,

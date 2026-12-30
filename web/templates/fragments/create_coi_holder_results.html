@@ -2,7 +2,7 @@
   <ul id="coi-holder-listbox" class="coi-combobox-options" role="listbox" aria-label="Holder library"{% if picker.mode == 'bulk' %} aria-multiselectable="true"{% endif %}{% if not picker.holders %} hidden{% endif %}>
     {% for holder in picker.holders %}
     <li role="presentation" data-combobox-option-item>
-      <form role="none" hx-boost="false" method="post" action="{{ picker.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+      <form role="none" hx-include="#create-coi-coverage-section, #create-coi-type-radios" hx-boost="false" method="post" action="{{ picker.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="policy_id" value="{{ picker.selected_policy_id or '' }}">
         <input type="hidden" name="mode" value="{{ picker.mode }}">

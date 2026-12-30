@@ -1,3 +1,34 @@
+{% macro line_controls(slot) %}
+  {% if slot.letter %}
+  <div class="coi-line-controls">
+    {% for column, label, value, override in [('addl_insd', 'ADDL INSD', slot.addl, slot.addl_override), ('subr_wvd', 'SUBR WVD', slot.waiver, slot.waiver_override)] %}
+    {% if slot.name != 'wc' or column != 'addl_insd' %}
+    <label>{{ label }}
+      <select name="{{ slot.name }}_{{ column }}" aria-label="{{ slot.label }} {{ label }}"
+        {% if column == 'addl_insd' %}
+        hx-post="{{ coi.compose_reactive_action }}" hx-target="#create-coi-coverage-section"
+        hx-swap="outerHTML" hx-include="#create-coi-generate-form, #create-coi-type-radios"
+        hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+        hx-trigger="change"{% endif %}>
+        <option value="">Default ({{ value }})</option>
+        {% for choice in ['Y', 'N'] %}
+        <option value="{{ choice }}"{% if override == choice %} selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+{% endmacro %}
+{% macro simple_controls(slots, name) %}
+  {% for slot in slots if slot.name == name and slot.letter %}
+  <div class="coi-slot-head">
+    <span class="coi-insurer-letter">Insurer {{ slot.letter }}</span>
+    {{ line_controls(slot) }}
+  </div>
+  {% endfor %}
+{% endmacro %}
 {% if coi.compose and coi.compose.show_editor %}
 <section id="create-coi-coverage-section" class="coi-card coi-editor-section coi-coverages-section" aria-labelledby="create-coi-coverage-heading"{% if coverage_oob %} hx-swap-oob="outerHTML"{% endif %}>
   <div class="coi-card-heading">
@@ -5,30 +36,40 @@
   </div>
   <fieldset class="coverage-toggles">
     <legend class="visually-hidden">Coverages to include</legend>
-    {% for kind, title, choices, current in [
-      ('ntl_source', 'Non-Trucking Liability', coi.compose.ntl_options, coi.compose.ntl_source),
-      ('gl_source', 'General Liability', coi.compose.gl_options, coi.compose.gl_source)
-    ] %}
-    {% if choices or current %}
-    <div class="coi-coverage-row">
-      <label for="{{ kind }}">{{ title }} from another policy</label>
-      <select id="{{ kind }}" name="{{ kind }}" class="coi-source-choice"
+    <input type="hidden" name="slot_mode" value="1">
+    {% set available = coi.compose.slots | selectattr('options') | map(attribute='name') | list %}
+    {% for slot in coi.compose.slots %}
+    {% set simple = (slot.name == 'auto' and coi.compose.simple_auto) or (slot.name == 'physical_damage' and coi.compose.own_damage) %}
+    {% if slot.options and not simple and not (slot.name == 'cargo' and coi.compose.cargo_disabled) %}
+    <div class="coi-coverage-row" data-coi-slot="{{ slot.name }}">
+      <div class="coi-slot-head">
+        <label for="{{ slot.name }}_source">{{ slot.label }}</label>
+        {% if slot.letter %}<span class="coi-insurer-letter">Insurer {{ slot.letter }}</span>{% endif %}
+      </div>
+      <select id="{{ slot.name }}_source" name="{{ slot.name }}_source" class="coi-source-choice"
         hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
         hx-post="{{ coi.compose_reactive_action }}" hx-target="#create-coi-coverage-section"
         hx-swap="outerHTML" hx-include="#create-coi-generate-form, #create-coi-type-radios"
         hx-trigger="change">
-        <option value="">No additional policy</option>
-        {% if current and current not in choices | map(attribute=0) | list %}
-        <option value="{{ current }}" selected>Source unavailable — select again</option>
-        {% endif %}
-        {% for key, label in choices %}
-        <option value="{{ key }}"{% if current == key %} selected{% endif %}>{{ label }}</option>
+        <option value="">None</option>
+        {% for key, label in slot.options %}
+        <option value="{{ key }}"{% if slot.source == key %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
+      {% if slot.warning %}<p class="form-notice notice-warning" role="status">{{ slot.warning }}</p>{% endif %}
+      {{ line_controls(slot) }}
     </div>
     {% endif %}
     {% endfor %}
-    {% if not coi.compose.gl_source %}
+    {% if 'gl' not in available and coi.compose.recorded_gl %}
+    <div class="coi-coverage-row">
+      <label class="coi-coverage-check is-disabled">
+        <input type="checkbox" name="has_general_liability" disabled>
+        General Liability
+      </label>
+      <p class="form-notice notice-warning">No eligible GL policy with a recorded occurrence limit. Check the policy or upload a renewal.</p>
+    </div>
+    {% elif 'gl' not in available %}
     <div class="coi-coverage-row">
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_general_liability" value="on"
@@ -40,6 +81,7 @@
           hx-trigger="change">
         General Liability
       </label>
+      {{ simple_controls(coi.compose.slots, "gl") }}
       {% if coi.compose.warn_gl %}
       <p class="form-notice notice-warning" role="status">General Liability was not extracted for this policy — only enable if adding manually.</p>
       {% elif coi.compose.hint_gl %}
@@ -83,6 +125,7 @@
     </div>
 
     {% endif %}
+    {% if 'auto' not in available or coi.compose.simple_auto %}
     <div class="coi-coverage-row">
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_auto_liability" value="on"
@@ -94,6 +137,7 @@
           hx-trigger="change">
         Automobile Liability
       </label>
+      {{ simple_controls(coi.compose.slots, "auto") }}
       {% if coi.compose.warn_auto %}
       <p class="form-notice notice-warning" role="status">Automobile Liability was not extracted for this policy — only enable if adding manually.</p>
       {% elif coi.compose.hint_auto %}
@@ -102,7 +146,7 @@
       {% if coi.compose.has_auto_liability %}
       <div class="coi-coverage-nested">
         <label for="liability-limit">Auto combined-single limit
-          <input id="liability-limit" type="text" name="liability_limit" value="{{ coi.compose.liability_limit }}">
+          <input id="liability-limit" type="text" name="liability_limit" value="{{ coi.compose.liability_limit }}"{% if coi.compose.simple_auto %} readonly{% endif %}>
         </label>
       </div>
       {% else %}
@@ -110,8 +154,12 @@
       {% endif %}
     </div>
 
-    {% if coi.compose.damage_scheduled and (not coi.compose.cargo_disabled or coi.compose.include_physical_damage) %}
-    <div class="coi-coverage-row">
+    {% endif %}
+    {% if coi.compose.own_damage %}
+    <div class="coi-coverage-row" data-coi-slot="physical_damage">
+      {% if coi.coi_type == 'Lienholder' %}
+      <strong>Physical Damage for selected vehicles</strong>
+      {% else %}
       <label class="coi-coverage-check">
         <input type="checkbox" name="include_physical_damage" value="on"
           {% if coi.compose.include_physical_damage %}checked{% endif %}
@@ -121,8 +169,11 @@
           hx-trigger="change">
         Physical Damage for selected vehicles
       </label>
+      {% endif %}
+      {{ simple_controls(coi.compose.slots, "physical_damage") }}
     </div>
     {% endif %}
+    {% if 'cargo' not in available or coi.compose.cargo_disabled %}
     <div class="coi-coverage-row{% if coi.compose.cargo_disabled %} is-disabled{% endif %}">
       <label class="coi-coverage-check {% if coi.compose.cargo_disabled %}is-disabled{% endif %}">
         <input type="checkbox" name="has_cargo" value="on"
@@ -135,6 +186,7 @@
           hx-trigger="change">
         Motor Truck Cargo
       </label>
+      {{ simple_controls(coi.compose.slots, "cargo") }}
       {% if coi.compose.cargo_disabled %}
       <p class="section-empty">{{ 'Cargo is disabled while Comp/Coll use the same box.' if coi.compose.include_physical_damage else 'Cargo is disabled for Lienholder certificates (Comp/Coll use that box).' }}</p>
       {% if coi.compose.damage_issue %}
@@ -199,6 +251,13 @@
       {% endif %}
       {% endif %}
     </div>
+    {% endif %}
+    {% if coi.compose.exclusions %}
+    <div class="form-notice notice-warning" role="status">
+      <strong>Unavailable policies</strong>
+      {% for reason in coi.compose.exclusions %}<p>{{ reason }}</p>{% endfor %}
+    </div>
+    {% endif %}
   </fieldset>
 </section>
 {% endif %}

@@ -14,10 +14,17 @@ Create COI lets a user pick a policy and a certificate holder, watch an ACORD ce
 ## How to get to it (user POV)
 
 - Sidebar: `Create Documents`, then `Create COI`.
+- From Customer Detail, choose `Create Combined COI` for a customer with multiple active policies or `Create COI` for a single active policy. The customer entry point is `<base>/coi/create?customer_id=<id>`.
 - From a policy record in Database: the `Create COI` link.
 - From the dashboard lookup: `Open Create COI` on a result (see [dashboard-lookup](./dashboard-lookup.md)).
 - After saving a reviewed extraction: `Create a COI`.
 - A link with a preselected policy, and optionally holders: `<base>/coi/create?policy_id=<id>&holder=<name>`.
+
+## Combined policies
+
+Each row selects one eligible policy. A unique active sibling is selected automatically. Choose explicitly when multiple policies qualify, or choose None to omit a row. The insurer badges follow ACORD order starting with GL, then Auto. Check the unavailable policies notice and open an expired policy directly to confirm that generation is blocked.
+
+Run `python -m pytest tests/e2e/test_coi_slots.py -q` for the disposable Chromium journey through Customer Detail, coverage changes, preview, download, expired policy and Auto-only checks.
 
 ## Driving it with coi_verify.py
 
@@ -29,7 +36,7 @@ Preconditions:
 Run `coi_verify.py drive create-coi`. It does the following:
 
 - **Open.** Goes to `<base>/coi/create`. The heading `Create Certificate of Insurance` and the text `Step 1 of 3` are visible.
-- **Choose the policy.** Fills `#create-coi-query` with `VERIFY-COI-1`, waits for `#create-coi-search-results` to list it, and clicks the `.coi-combobox-option` with that text. `.coi-selected-value` shows `VERIFY-COI-1`.
+- **Choose the policy.** Fills `#create-coi-query` with `VERIFY-COI-1`, waits for `#create-coi-search-results` to list it, and clicks the `.coi-combobox-option` with that text. `.coi-selected-value` shows `VERIFY-COI-1`. Auto shows Insurer A and General Liability is unchecked.
 - **Choose the holder.** Clicks `#coi-holder-query`, fills `Verify Holder Example`, and clicks the matching `#coi-holder-options .coi-combobox-option`.
   - That posts the preview, which must answer 200.
   - `#coi-selected-holder` names the holder.

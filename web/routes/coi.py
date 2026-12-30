@@ -17,6 +17,7 @@ from core.application.coi_composition import (
     MAX_BULK_HOLDERS,
 )
 from core.application.coi_coverage_overrides import (
+    CoiCoverageFormInput,
     parse_bool_form,
     parse_coverage_form,
     parse_holder_overrides,
@@ -29,12 +30,12 @@ from core.application.coi_own_name import (
     is_own_name,
 )
 from core.application.coi_query import normalize_holder_names
+from core.application.coi_slots import SLOT_ORDER
 from core.application.context import RequestContext
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
     COI_DESC_FONT_SIZES,
     CoiHolderRecord,
-    CoiPageRead,
 )
 from core.application.errors import (
     ApplicationValidationError,
@@ -61,6 +62,71 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["create-coi"])
 templates = Jinja2Templates(directory="web/templates")
+
+
+async def _coverage_form(
+    request: Request,
+    slot_mode: str = Form(""),
+    has_general_liability: str = Form(""),
+    gl_limits_preset: str = Form(""),
+    has_auto_liability: str = Form(""),
+    liability_limit: str = Form(""),
+    has_cargo: str = Form(""),
+    cargo_limit: str = Form(""),
+    cargo_deductible: str = Form(""),
+    has_reefer: str = Form(""),
+    reefer_limit: str = Form(""),
+    reefer_deductible: str = Form(""),
+    ntl_source: str = Form(""),
+    gl_source: str = Form(""),
+    include_physical_damage: str = Form(""),
+    comp_deductible: str = Form(""),
+    coll_deductible: str = Form(""),
+    gl_occurrence_limit: str = Form(""),
+    gl_fire_damage_limit: str = Form(""),
+    gl_med_exp_limit: str = Form(""),
+    gl_personal_adv_limit: str = Form(""),
+    gl_general_aggregate: str = Form(""),
+    gl_products_aggregate: str = Form(""),
+) -> CoiCoverageFormInput:
+    form = await request.form()
+    sources = {
+        slot: str(form[f"{slot}_source"]).strip()
+        for slot in SLOT_ORDER
+        if slot not in {"gl", "ntl"} and form.get(f"{slot}_source")
+    }
+    overrides = {}
+    for slot in SLOT_ORDER:
+        for column in ("addl_insd", "subr_wvd"):
+            key = f"{slot}_{column}"
+            if form.get(key) in ("Y", "N"):
+                overrides[key] = str(form[key])
+    return parse_coverage_form(
+        slot_mode=parse_bool_form(slot_mode),
+        slot_sources=sources,
+        line_overrides=overrides,
+        has_general_liability=has_general_liability,
+        gl_limits_preset=gl_limits_preset,
+        has_auto_liability=has_auto_liability,
+        liability_limit=liability_limit,
+        has_cargo=has_cargo,
+        cargo_limit=cargo_limit,
+        cargo_deductible=cargo_deductible,
+        has_reefer=has_reefer,
+        reefer_limit=reefer_limit,
+        reefer_deductible=reefer_deductible,
+        ntl_source=ntl_source,
+        gl_source=gl_source,
+        include_physical_damage=include_physical_damage,
+        comp_deductible=comp_deductible,
+        coll_deductible=coll_deductible,
+        gl_occurrence_limit=gl_occurrence_limit,
+        gl_fire_damage_limit=gl_fire_damage_limit,
+        gl_med_exp_limit=gl_med_exp_limit,
+        gl_personal_adv_limit=gl_personal_adv_limit,
+        gl_general_aggregate=gl_general_aggregate,
+        gl_products_aggregate=gl_products_aggregate,
+    )
 
 
 def _parse_policy_id(raw: str | int | None) -> int | None:
@@ -171,6 +237,7 @@ def _load_page(
     context: RequestContext,
     *,
     policy_id: int | None,
+    customer_id: int | None = None,
     holders: tuple[str, ...],
     mode: str,
     query: str,
@@ -180,12 +247,16 @@ def _load_page(
     validation_warnings: tuple[str, ...] = (),
     holder_source: str = "",
 ):
+    if customer_id is not None and (not context.tenant_id or context.tenant_id < 1):
+        raise ApplicationValidationError("Customer details require trusted tenant context.")
     with request.app.state.runtime.unit_of_work() as uow:
         page = request.app.state.runtime.coi_query(
             uow.session,
             actor=context.actor,
         ).build_page(
             policy_id=policy_id,
+            customer_id=customer_id,
+            tenant_id=context.tenant_id,
             holder_names=holders,
             mode=mode,
             search_query=query,
@@ -450,6 +521,7 @@ def _create_coi_page_response(
     context: RequestContext,
     *,
     policy_id: str | None,
+    customer_id: int | None = None,
     holder: list[str] | None,
     mode: str,
     query: str,
@@ -464,6 +536,7 @@ def _create_coi_page_response(
         request,
         context,
         policy_id=parsed_id,
+        customer_id=customer_id,
         holders=holders,
         mode=cleaned_mode,
         query=query,
@@ -491,6 +564,7 @@ def _create_coi_page_response(
 def create_coi_page(
     request: Request,
     policy_id: str | None = None,
+    customer_id: Annotated[int | None, Query(gt=0)] = None,
     holder: Annotated[list[str] | None, Query()] = None,
     mode: str = "single",
     query: str = "",
@@ -502,6 +576,7 @@ def create_coi_page(
     return _create_coi_page_response(
         request,
         context,
+        customer_id=customer_id,
         policy_id=policy_id,
         holder=holder,
         mode=mode,
@@ -637,6 +712,9 @@ def create_coi_select_policy(
 def create_coi_select_holder(
     request: Request,
     holder: str = Form(...),
+    coverage: CoiCoverageFormInput = Depends(_coverage_form),
+    coi_type: str = Form(DEFAULT_WEB_COI_TYPE),
+    vehicle_id: Annotated[list[str] | None, Form()] = None,
     selected_holder: Annotated[list[str] | None, Form()] = None,
     policy_id: str = Form(""),
     mode: str = Form("single"),
@@ -683,6 +761,9 @@ def create_coi_select_holder(
         ).build_page(
             policy_id=parsed_id,
             holder_names=next_holders,
+            coi_type=coi_type,
+            coverage=coverage if coverage.slot_mode else None,
+            selected_vehicle_ids=_parse_vehicle_ids(vehicle_id),
             mode=cleaned_mode,
             auto_select_recent=False,
         )
@@ -708,7 +789,7 @@ def create_coi_select_holder(
     )
     if _is_htmx(request):
         return _hx_workspace_response(
-            _render_create_coi(request, context, page),
+            _render_create_coi(request, context, page, coi_type=coi_type),
             push_url=redirect_url,
         )
     return RedirectResponse(redirect_url, status_code=303)
@@ -882,70 +963,24 @@ def create_coi_compose_defaults(
     reset_description: str = Form(""),
     desc_font_size: str = Form(""),
     vehicle_id: Annotated[list[str] | None, Form()] = None,
-    has_general_liability: str = Form(""),
-    gl_limits_preset: str = Form(""),
-    has_auto_liability: str = Form(""),
-    liability_limit: str = Form(""),
-    has_cargo: str = Form(""),
-    cargo_limit: str = Form(""),
-    cargo_deductible: str = Form(""),
-    has_reefer: str = Form(""),
-    reefer_limit: str = Form(""),
-    reefer_deductible: str = Form(""),
-    ntl_source: str = Form(""),
-    gl_source: str = Form(""),
-    include_physical_damage: str = Form(""),
-    comp_deductible: str = Form(""),
-    coll_deductible: str = Form(""),
-    gl_occurrence_limit: str = Form(""),
-    gl_fire_damage_limit: str = Form(""),
-    gl_med_exp_limit: str = Form(""),
-    gl_personal_adv_limit: str = Form(""),
-    gl_general_aggregate: str = Form(""),
-    gl_products_aggregate: str = Form(""),
+    coverage: CoiCoverageFormInput = Depends(_coverage_form),
     holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
     cleaned_mode = _normalize_mode(mode)
     holders = _holders_from_query(holder)
-    holder_name = holders[0] if holders else ""
     if cleaned_mode == "single" and is_own_name(holder_source):
         coi_type = OWN_NAME_COI_TYPE
-    coverage = parse_coverage_form(
-        has_general_liability=has_general_liability,
-        gl_limits_preset=gl_limits_preset,
-        has_auto_liability=has_auto_liability,
-        liability_limit=liability_limit,
-        has_cargo=has_cargo,
-        cargo_limit=cargo_limit,
-        cargo_deductible=cargo_deductible,
-        has_reefer=has_reefer,
-        reefer_limit=reefer_limit,
-        reefer_deductible=reefer_deductible,
-        ntl_source=ntl_source,
-        gl_source=gl_source,
-        include_physical_damage=include_physical_damage,
-        comp_deductible=comp_deductible,
-        coll_deductible=coll_deductible,
-        gl_occurrence_limit=gl_occurrence_limit,
-        gl_fire_damage_limit=gl_fire_damage_limit,
-        gl_med_exp_limit=gl_med_exp_limit,
-        gl_personal_adv_limit=gl_personal_adv_limit,
-        gl_general_aggregate=gl_general_aggregate,
-        gl_products_aggregate=gl_products_aggregate,
-    )
     vehicle_ids = _parse_vehicle_ids(vehicle_id)
 
     with request.app.state.runtime.unit_of_work() as uow:
-        query_service = request.app.state.runtime.coi_query(uow.session, actor=context.actor)
-        policy = query_service.portfolio.get_policy_by_id(parsed_id)
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-        compose = query_service.build_reactive_compose(
-            policy,
+        page = request.app.state.runtime.coi_query(uow.session, actor=context.actor).build_page(
+            policy_id=parsed_id,
+            holder_names=holders,
+            mode=cleaned_mode,
+            holder_source=holder_source,
             coi_type=coi_type,
-            holder_name=holder_name,
             selected_vehicle_ids=vehicle_ids,
             coverage=coverage,
             description=description,
@@ -953,31 +988,9 @@ def create_coi_compose_defaults(
             desc_font_size=_parse_desc_font_size(desc_font_size),
             reset_description=parse_bool_form(reset_description),
         )
-        page = query_service.build_page(
-            policy_id=parsed_id,
-            holder_names=holders,
-            mode=cleaned_mode,
-            holder_source=holder_source,
-        )
-    view = present_create_coi(
-        CoiPageRead(
-            mode=page.mode,
-            search_query=page.search_query,
-            selected_policy_id=page.selected_policy_id,
-            selected_holder_name=page.selected_holder_name,
-            selected_holder_names=page.selected_holder_names,
-            policy=page.policy,
-            holders=page.holders,
-            holder_search_query=page.holder_search_query,
-            holder_match_count=page.holder_match_count,
-            holder_has_more=page.holder_has_more,
-            holder_result_limit=page.holder_result_limit,
-            search_results=page.search_results,
-            compose=compose,
-            holder_source=page.holder_source,
-        ),
-        coi_type=coi_type,
-    )
+        if page.missing_policy:
+            raise ResourceNotFoundError("That policy was not found.")
+    view = present_create_coi(page, coi_type=coi_type)
     hx_target = hx_target_id(request)
     if not hx_target:
         hx_target = (
@@ -1008,27 +1021,7 @@ def create_coi_preview(
     description: str = Form(""),
     desc_font_size: str = Form(""),
     vehicle_id: Annotated[list[str] | None, Form()] = None,
-    has_general_liability: str = Form(""),
-    gl_limits_preset: str = Form(""),
-    has_auto_liability: str = Form(""),
-    liability_limit: str = Form(""),
-    has_cargo: str = Form(""),
-    cargo_limit: str = Form(""),
-    cargo_deductible: str = Form(""),
-    has_reefer: str = Form(""),
-    reefer_limit: str = Form(""),
-    reefer_deductible: str = Form(""),
-    ntl_source: str = Form(""),
-    gl_source: str = Form(""),
-    include_physical_damage: str = Form(""),
-    comp_deductible: str = Form(""),
-    coll_deductible: str = Form(""),
-    gl_occurrence_limit: str = Form(""),
-    gl_fire_damage_limit: str = Form(""),
-    gl_med_exp_limit: str = Form(""),
-    gl_personal_adv_limit: str = Form(""),
-    gl_general_aggregate: str = Form(""),
-    gl_products_aggregate: str = Form(""),
+    coverage: CoiCoverageFormInput = Depends(_coverage_form),
     insured_name: str = Form(""),
     insured_address: str = Form(""),
     insured_city: str = Form(""),
@@ -1050,29 +1043,6 @@ def create_coi_preview(
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
     preview_holder = holders[0] if holders else ""
-    coverage = parse_coverage_form(
-        has_general_liability=has_general_liability,
-        gl_limits_preset=gl_limits_preset,
-        has_auto_liability=has_auto_liability,
-        liability_limit=liability_limit,
-        has_cargo=has_cargo,
-        cargo_limit=cargo_limit,
-        cargo_deductible=cargo_deductible,
-        has_reefer=has_reefer,
-        reefer_limit=reefer_limit,
-        reefer_deductible=reefer_deductible,
-        ntl_source=ntl_source,
-        gl_source=gl_source,
-        include_physical_damage=include_physical_damage,
-        comp_deductible=comp_deductible,
-        coll_deductible=coll_deductible,
-        gl_occurrence_limit=gl_occurrence_limit,
-        gl_fire_damage_limit=gl_fire_damage_limit,
-        gl_med_exp_limit=gl_med_exp_limit,
-        gl_personal_adv_limit=gl_personal_adv_limit,
-        gl_general_aggregate=gl_general_aggregate,
-        gl_products_aggregate=gl_products_aggregate,
-    )
     insured_overrides = parse_insured_overrides(
         insured_name=insured_name,
         insured_address=insured_address,
@@ -1163,6 +1133,7 @@ def create_coi_preview(
         name="fragments/create_coi_preview.html",
         context={
             "preview": preview_view,
+            "preview_fingerprint": preview_read.fingerprint if preview_read else "",
             "mode": cleaned_mode,
             "pdfjs_available": pdfjs_available(),
         },
@@ -1231,27 +1202,7 @@ def create_coi_generate(
     description: str = Form(""),
     desc_font_size: str = Form(""),
     vehicle_id: Annotated[list[str] | None, Form()] = None,
-    has_general_liability: str = Form(""),
-    gl_limits_preset: str = Form(""),
-    has_auto_liability: str = Form(""),
-    liability_limit: str = Form(""),
-    has_cargo: str = Form(""),
-    cargo_limit: str = Form(""),
-    cargo_deductible: str = Form(""),
-    has_reefer: str = Form(""),
-    reefer_limit: str = Form(""),
-    reefer_deductible: str = Form(""),
-    ntl_source: str = Form(""),
-    gl_source: str = Form(""),
-    include_physical_damage: str = Form(""),
-    comp_deductible: str = Form(""),
-    coll_deductible: str = Form(""),
-    gl_occurrence_limit: str = Form(""),
-    gl_fire_damage_limit: str = Form(""),
-    gl_med_exp_limit: str = Form(""),
-    gl_personal_adv_limit: str = Form(""),
-    gl_general_aggregate: str = Form(""),
-    gl_products_aggregate: str = Form(""),
+    coverage: CoiCoverageFormInput = Depends(_coverage_form),
     insured_name: str = Form(""),
     insured_address: str = Form(""),
     insured_city: str = Form(""),
@@ -1267,6 +1218,7 @@ def create_coi_generate(
     holder_email: str = Form(""),
     holder_email_present: str = Form(""),
     delivery_action: str = Form(""),
+    preview_fingerprint: str = Form(""),
     holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
@@ -1280,29 +1232,6 @@ def create_coi_generate(
     if wants_draft:
         require_capability(context, Capability.GMAIL_CONNECT)
     key = (idempotency_key or "").strip() or str(uuid4())
-    coverage = parse_coverage_form(
-        has_general_liability=has_general_liability,
-        gl_limits_preset=gl_limits_preset,
-        has_auto_liability=has_auto_liability,
-        liability_limit=liability_limit,
-        has_cargo=has_cargo,
-        cargo_limit=cargo_limit,
-        cargo_deductible=cargo_deductible,
-        has_reefer=has_reefer,
-        reefer_limit=reefer_limit,
-        reefer_deductible=reefer_deductible,
-        ntl_source=ntl_source,
-        gl_source=gl_source,
-        include_physical_damage=include_physical_damage,
-        comp_deductible=comp_deductible,
-        coll_deductible=coll_deductible,
-        gl_occurrence_limit=gl_occurrence_limit,
-        gl_fire_damage_limit=gl_fire_damage_limit,
-        gl_med_exp_limit=gl_med_exp_limit,
-        gl_personal_adv_limit=gl_personal_adv_limit,
-        gl_general_aggregate=gl_general_aggregate,
-        gl_products_aggregate=gl_products_aggregate,
-    )
     insured_overrides = parse_insured_overrides(
         insured_name=insured_name,
         insured_address=insured_address,
@@ -1350,6 +1279,8 @@ def create_coi_generate(
                         field_errors=(FieldError("holder", "Required."),),
                     )
                 outcome = composition.generate_single(
+                    expected_fingerprint=preview_fingerprint or None,
+                    download=delivery_action == "download",
                     policy_id=parsed_id,
                     holder_name="" if own_name else holders[0],
                     holder_source=page_holder_source,

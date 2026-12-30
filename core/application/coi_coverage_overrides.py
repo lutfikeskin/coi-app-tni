@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from modules.coi.constants import (
@@ -152,11 +152,17 @@ class CoiCoverageFormInput:
     ntl_source: str = ""
     gl_source: str = ""
     include_physical_damage: bool = False
+    slot_sources: dict[str, str] = field(default_factory=dict)
+    line_overrides: dict[str, str] = field(default_factory=dict)
+    slot_mode: bool = False
 
     @property
     def source_keys(self) -> dict[str, str]:
         return {
-            kind: key for kind, key in (("gl", self.gl_source), ("ntl", self.ntl_source)) if key
+            **self.slot_sources,
+            **{
+                kind: key for kind, key in (("gl", self.gl_source), ("ntl", self.ntl_source)) if key
+            },
         }
 
 
@@ -165,6 +171,7 @@ def apply_coi_coverage_overrides(
     coi_type: str,
     coverage: CoiCoverageFormInput,
     extra_overrides: dict[str, Any] | None = None,
+    gl_policy_backed: bool = False,
 ) -> dict[str, Any]:
     """Build payload overrides for build_generation_payload.
 
@@ -175,7 +182,7 @@ def apply_coi_coverage_overrides(
     reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
 
     gl_limits: dict[str, str] = {}
-    if coverage.has_general_liability:
+    if coverage.has_general_liability and not gl_policy_backed and not coverage.gl_source:
         gl_limits = resolve_gl_limits(
             coverage.gl_limits_preset,
             coverage.gl_custom_values,
@@ -215,36 +222,31 @@ def coverage_fingerprint_fields(
     resolved_payload: Mapping[str, Any] | None = None,
 ) -> dict[str, object]:
     """Stable subset of coverage choices for job request_json / idempotency."""
-    applied = apply_coi_coverage_overrides(coi_type=coi_type, coverage=coverage)
-    fingerprint: dict[str, object] = {
-        "has_general_liability": applied["has_general_liability"],
-        "gl_limits_preset": applied.get("gl_limits_preset") or "",
-        "has_auto_liability": applied["has_auto_liability"],
-        "liability_limit": applied.get("liability_limit") or "",
-        "has_cargo": applied["has_cargo"],
-        "cargo_limit": applied.get("cargo_limit") or "",
-        "cargo_deductible": applied.get("cargo_deductible") or "",
-        "has_reefer": applied["has_reefer"],
-        "reefer_limit": applied.get("reefer_limit") or "",
-        "reefer_deductible": applied.get("reefer_deductible") or "",
-        "comp_deductible": applied.get("comp_deductible") or "",
-        "coll_deductible": applied.get("coll_deductible") or "",
+    applied = resolved_payload or apply_coi_coverage_overrides(coi_type=coi_type, coverage=coverage)
+    fingerprint = {
+        key: applied.get(key) or ""
+        for key in (
+            "gl_limits_preset",
+            "liability_limit",
+            "cargo_limit",
+            "cargo_deductible",
+            "reefer_limit",
+            "reefer_deductible",
+            "comp_deductible",
+            "coll_deductible",
+        )
     }
-    for _key, payload_key, _label, _default in GL_CUSTOM_FIELD_SPECS:
-        fingerprint[payload_key] = applied.get(payload_key) or ""
+    for key in ("has_general_liability", "has_auto_liability", "has_cargo", "has_reefer"):
+        fingerprint[key] = bool(applied.get(key))
+    for _, key, *_ in GL_CUSTOM_FIELD_SPECS:
+        fingerprint[key] = (applied.get(key) or "") if applied.get("has_general_liability") else ""
     if coverage.source_keys:
         fingerprint["coverage_sources"] = coverage.source_keys
-        # Snapshot the limits that will print, even when the preset inputs
-        # were hidden because a separate policy supplied the GL line.
-        if resolved_payload and coverage.gl_source:
-            fingerprint.update(has_general_liability=True, gl_limits_preset="")
-            for _, key, *_ in GL_CUSTOM_FIELD_SPECS:
-                fingerprint[key] = resolved_payload.get(key) or ""
-        if resolved_payload and coverage.ntl_source:
-            fingerprint["has_non_trucking_liability"] = True
-            fingerprint["non_trucking_liability_limit"] = resolved_payload[
-                "non_trucking_liability_limit"
-            ]
+    if applied.get("has_non_trucking_liability"):
+        fingerprint["has_non_trucking_liability"] = True
+        fingerprint["non_trucking_liability_limit"] = applied["non_trucking_liability_limit"]
+    if coverage.line_overrides:
+        fingerprint["line_overrides"] = coverage.line_overrides
     if coverage.include_physical_damage:
         fingerprint["include_physical_damage"] = True
     return fingerprint
@@ -277,6 +279,9 @@ def parse_coverage_form(
     ntl_source: str = "",
     gl_source: str = "",
     include_physical_damage: str = "",
+    slot_sources: dict[str, str] | None = None,
+    line_overrides: dict[str, str] | None = None,
+    slot_mode: bool = False,
 ) -> CoiCoverageFormInput:
     preset = (gl_limits_preset or "").strip() or GL_LIMITS_DEFAULT
     if preset not in WEB_GL_LIMITS_OPTIONS:
@@ -291,6 +296,9 @@ def parse_coverage_form(
     }
     return CoiCoverageFormInput(
         gl_source=gl_source.strip(),
+        slot_sources=slot_sources or {},
+        line_overrides=line_overrides or {},
+        slot_mode=slot_mode,
         ntl_source=ntl_source.strip(),
         include_physical_damage=parse_bool_form(include_physical_damage),
         has_general_liability=parse_bool_form(has_general_liability),

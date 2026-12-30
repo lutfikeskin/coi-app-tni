@@ -512,9 +512,10 @@ def test_preview_generates_after_policy_and_holder_selected(admin_page, base_url
 
     preview = admin_page.locator("#create-coi-preview-panel")
     expect(preview).to_be_visible()
-    # The seeded policy has Auto Liability selected without a limit. Supply the
-    # required value and let the same reactive preview path regenerate.
-    admin_page.fill("#liability-limit", "1000000")
+    # The seeded CSL is recorded on the policy and cannot be changed on a certificate.
+    limit = admin_page.locator("#liability-limit")
+    expect(limit).to_have_value("$1,000,000 CSL")
+    expect(limit).not_to_be_editable()
     native_viewer = preview.locator('iframe[title="Draft certificate preview"]')
     expect(native_viewer).to_be_visible(timeout=20000)
     expect(preview.locator(".coi-pdf-toolbar")).to_have_count(0)

@@ -8,10 +8,10 @@ from pathlib import Path
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.audit_telemetry_support import record_audit
 from core.application.coi_coverage_overrides import (
     GL_LIMITS_DEFAULT,
-    WEB_GL_LIMITS_OPTIONS,
     CoiCoverageFormInput,
     coverage_include_default,
     default_gl_custom_values,
@@ -25,8 +25,14 @@ from core.application.coi_own_name import (
     is_own_name,
 )
 from core.application.coi_physical_damage import selected_physical_damage
-from core.application.coi_sources import source_options
-from core.application.coi_workflow import COIWorkflowService
+from core.application.coi_slots import (
+    SLOT_LABELS,
+    allocate_insurer_letters,
+    evaluate_policy_coi_eligibility,
+    line_codes,
+)
+from core.application.coi_sources import customer_policies, source_options, vehicle_policy
+from core.application.coi_workflow import COIWorkflowService, align_additional_insured_clause
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
     COI_DESC_FONT_SIZES,
@@ -39,12 +45,14 @@ from core.application.dto.coi import (
     CoiHolderSearchRead,
     CoiPageRead,
     CoiPolicyContext,
+    CoiSlot,
     CoiVehicleOption,
 )
 from core.application.dto.policies import DriverSummary, PolicySearchQuery
 from core.application.errors import ApplicationValidationError, ConflictError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
+from core.coi_payload import COIService
 from core.database import CoiHolder
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REEFER_LIMIT_DEFAULT
 from modules.coi.holders import (
@@ -197,6 +205,47 @@ def _money_display(value, default: str = "") -> str:
     return text if text else default
 
 
+def _editor_slots(policy, choices, selected, coverage, coi_type):
+    lines = {slot: source.data for slot, source in selected.items()}
+    for slot, manual in (
+        ("gl", coverage.has_general_liability),
+        ("auto", coverage.has_auto_liability),
+        (
+            "cargo",
+            coverage.has_cargo and coi_type != "Lienholder" and "physical_damage" not in selected,
+        ),
+    ):
+        if manual and slot not in choices.options:
+            lines[slot] = COIService.build_generation_payload(policy)
+    letters = allocate_insurer_letters(lines)
+    rows = []
+    for slot, label in SLOT_LABELS.items():
+        options = choices.options.get(slot, ())
+        if not options and slot not in lines:
+            continue
+        source = selected.get(slot)
+        active = sum(s.active for s in options)
+        warning = source.warning if source and source.policy is not policy else ""
+        if active > 1 and not source:
+            warning = f"{active} active {'GL' if slot == 'gl' else label} policies — select one"
+        addl, waiver = line_codes(slot, lines.get(slot, {}), coi_type, {})
+        rows.append(
+            CoiSlot(
+                name=slot,
+                label=label,
+                options=tuple((s.key, s.label) for s in options),
+                source=source.key if source else "",
+                letter=letters.get(slot, ""),
+                warning=warning,
+                addl=addl,
+                waiver=waiver,
+                addl_override=coverage.line_overrides.get(f"{slot}_addl_insd", ""),
+                waiver_override=coverage.line_overrides.get(f"{slot}_subr_wvd", ""),
+            )
+        )
+    return tuple(rows)
+
+
 class CoiQueryService:
     """Build detached Create COI page reads; no PDF or Gmail side effects."""
 
@@ -218,6 +267,14 @@ class CoiQueryService:
         self,
         *,
         policy_id: int | None = None,
+        customer_id: int | None = None,
+        coverage: CoiCoverageFormInput | None = None,
+        selected_vehicle_ids: tuple[int, ...] | list[int] | None = None,
+        tenant_id: int | None = None,
+        description: str = "",
+        description_dirty: bool = False,
+        desc_font_size: int = COI_DESC_FONT_DEFAULT,
+        reset_description: bool = False,
         holder_name: str | None = None,
         holder_names: tuple[str, ...] | list[str] | None = None,
         mode: str = "single",
@@ -253,6 +310,20 @@ class CoiQueryService:
         result_limit = max(1, min(int(holder_result_limit or 10), 25))
 
         resolved_policy_id = policy_id
+        customer_choices = ()
+        if customer_id is not None and not policy_id:
+            auto_select_recent = False
+            candidates = customer_policies(self.portfolio, customer_id, tenant_id or self.tenant_id)
+            if len(candidates) == 1:
+                resolved_policy_id = candidates[0].id
+            else:
+                customer_choices = tuple(
+                    (
+                        p.id,
+                        f"{p.carrier_name} · {p.policy_number} · {p.insured_name} · {p.effective_date} – {p.expiration_date}",
+                    )
+                    for p in candidates
+                )
         # Always populate results so the searchable dropdown can show recent
         # policies before the operator types anything.
         search_results = self.portfolio.list_policy_summaries(
@@ -265,7 +336,7 @@ class CoiQueryService:
                 resolved_policy_id = int(recent[0].id)
 
         policy_ctx = None
-        missing_policy = False
+        missing_policy = bool(customer_id and not resolved_policy_id and not customer_choices)
         policy_orm = None
         if resolved_policy_id is not None:
             policy_orm = self.portfolio.get_policy_by_id(int(resolved_policy_id))
@@ -306,12 +377,19 @@ class CoiQueryService:
             selected_holder = holder_record["name"] or None
 
         compose = None
-        if policy_orm is not None and policy_ctx is not None:
+        if policy_orm is not None and policy_ctx is not None and policy_ctx.eligible:
             compose = self.compose_defaults(
                 policy_orm,
                 coi_type=cleaned_type,
                 holder_name=selected_holder or "",
                 holder_record=holder_record,
+                siblings=cleaned_mode == "single",
+                coverage=coverage,
+                description=description,
+                description_dirty=description_dirty,
+                desc_font_size=desc_font_size,
+                reset_description=reset_description,
+                selected_vehicle_ids=selected_vehicle_ids,
             )
 
         return CoiPageRead(
@@ -329,6 +407,8 @@ class CoiQueryService:
             search_results=search_results,
             compose=compose,
             missing_policy=missing_policy,
+            customer_choices=customer_choices,
+            validation_warnings=(policy_ctx.warning,) if policy_ctx and policy_ctx.warning else (),
             selected_holder_record=selected_holder_record,
             holder_source=COI_HOLDER_SOURCE_INSURED if own_name else "",
         )
@@ -347,7 +427,7 @@ class CoiQueryService:
         """
 
         defaults = self.compose_defaults(
-            policy, coi_type=coi_type, selected_vehicle_ids=selected_vehicle_ids
+            policy, coi_type=coi_type, selected_vehicle_ids=selected_vehicle_ids, siblings=False
         )
         return CoiCoverageFormInput(
             has_general_liability=defaults.has_general_liability,
@@ -373,204 +453,150 @@ class CoiQueryService:
         holder_name: str = "",
         holder_record: dict | None = None,
         selected_vehicle_ids: tuple[int, ...] | list[int] | None = None,
+        siblings: bool = True,
+        coverage: CoiCoverageFormInput | None = None,
+        description: str = "",
+        description_dirty: bool = False,
+        desc_font_size: int = COI_DESC_FONT_DEFAULT,
+        reset_description: bool = False,
     ) -> CoiComposeDefaults:
+        """Build the initial editor or refresh the posted selection without reselecting None."""
         workflow = COIWorkflowService(session=self.session, actor=self.actor)
         payload = workflow.build_generation_payload(policy)
-        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
-        if cleaned_type not in COI_TYPES:
-            cleaned_type = DEFAULT_COI_TYPE
-        cargo_disabled = cleaned_type == "Lienholder"
-        vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
-        selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
-        damage = selected_physical_damage(policy, selected_objs)
-        options = source_options(self.portfolio, policy)
+        cleaned_type = coi_type if coi_type in COI_TYPES else DEFAULT_COI_TYPE
+        lienholder = cleaned_type == "Lienholder"
+        choices = source_options(self.portfolio, policy)
+        defaults = choices.defaults(policy, lienholder=lienholder, siblings=siblings)
         has_gl, has_auto = _liability_defaults(payload)
-        extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
-        has_cargo = extracted_has_cargo and not cargo_disabled
-        extracted_has_reefer = bool(
+        has_gl = has_gl and "gl" not in choices.primary_conflicts
+        has_auto = has_auto and "auto" not in choices.primary_conflicts
+        has_cargo = "cargo" not in choices.primary_conflicts and has_meaningful_limit(
+            payload.get("cargo_limit")
+        )
+        has_reefer = bool(
             payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
         )
-        has_reefer = extracted_has_reefer and has_cargo
-        gl_preset = default_gl_limits_choice(policy)
-        if gl_preset not in WEB_GL_LIMITS_OPTIONS:
-            gl_preset = GL_LIMITS_DEFAULT
-        custom_defaults = default_gl_custom_values(payload)
-        gl_custom_fields = tuple(
-            CoiGlCustomField(
-                name=payload_key,
-                label=label,
-                value=custom_defaults.get(payload_key, fallback),
+        simple_auto = (
+            set(choices.options) == {"auto"}
+            and len(choices.options["auto"]) == 1
+            and choices.options["auto"][0].policy is policy
+            and not payload.get("auto_split")
+        )
+        own_damage = (
+            len(choices.options.get("physical_damage", ())) == 1
+            and choices.options["physical_damage"][0].policy is policy
+        )
+        if coverage is None:
+            selected = defaults
+            coverage = CoiCoverageFormInput(
+                has_general_liability=has_gl,
+                has_auto_liability=has_auto,
+                liability_limit=payload["liability_limit"],
+                has_cargo=has_cargo,
+                cargo_limit=_money_display(payload["cargo_limit"]),
+                cargo_deductible=_money_display(payload["cargo_deductible"]),
+                has_reefer=has_reefer and has_cargo,
+                reefer_limit=_money_display(payload["reefer_limit"], default=REEFER_LIMIT_DEFAULT),
+                reefer_deductible=_money_display(
+                    payload["reefer_deductible"], default=REEFER_DED_DEFAULT
+                ),
+                gl_limits_preset=default_gl_limits_choice(policy),
+                gl_custom_values=default_gl_custom_values(payload),
             )
-            for _key, payload_key, label, fallback in GL_CUSTOM_FIELD_SPECS
+        else:
+            selected = choices.resolve(coverage.source_keys)
+            if simple_auto and coverage.has_auto_liability:
+                selected["auto"] = choices.options["auto"][0]
+            if own_damage and coverage.include_physical_damage:
+                selected["physical_damage"] = choices.options["physical_damage"][0]
+            if lienholder and "physical_damage" in defaults:
+                selected.setdefault("physical_damage", defaults["physical_damage"])
+        include_damage = not lienholder and (
+            "physical_damage" in selected or coverage.include_physical_damage
         )
-        description = ""
-        if holder_name:
-            description = workflow.default_description(
-                policy,
-                cleaned_type,
-                selected_objs,
-                holder_name,
+        cargo_disabled = lienholder or include_damage
+        if cargo_disabled:
+            selected.pop("cargo", None)
+        vehicle_source = vehicle_policy(policy, selected)
+        vehicles = list_coi_vehicle_options(vehicle_source, selected_ids=selected_vehicle_ids)
+        selected_objs = _resolve_selected_vehicle_objs(vehicle_source, selected_vehicle_ids)
+        damage = selected_physical_damage(vehicle_source, selected_objs)
+        comp = damage.comp if damage.scheduled else coverage.comp_deductible
+        coll = damage.coll if damage.scheduled else coverage.coll_deductible
+
+        dirty = description_dirty and not reset_description
+        if not dirty:
+            description = (
+                workflow.default_description(
+                    vehicle_source, cleaned_type, selected_objs, holder_name, (comp, coll)
+                )
+                if holder_name
+                else ""
             )
-        cargo_ded = _money_display(payload.get("cargo_deductible"), default="1000")
-        reefer_limit = (
-            _money_display(payload.get("reefer_limit"))
-            if has_meaningful_limit(payload.get("reefer_limit"))
-            else REEFER_LIMIT_DEFAULT
-        )
-        reefer_ded = (
-            _money_display(payload.get("reefer_deductible"), default="2500")
-            if has_meaningful_limit(payload.get("reefer_deductible"))
-            else REEFER_DED_DEFAULT
-        )
-        comp_ded = damage.comp if cargo_disabled else ""
-        coll_ded = damage.coll if cargo_disabled else ""
-        naic_number = normalize_naic(getattr(policy, "naic_number", None)) or ""
+        elif holder_name and (cargo_disabled or "ntl" in selected or "auto" in selected):
+            description = workflow.refresh_vehicle_description(
+                description, vehicle_source, cleaned_type, selected_objs, holder_name, (comp, coll)
+            )
+
+        auto = selected["auto"].data if "auto" in selected else {}
+        cargo = selected["cargo"].data if "cargo" in selected else {}
+        cargo_enabled = not cargo_disabled and bool(cargo or coverage.has_cargo)
+        custom_values = coverage.gl_custom_values or {}
         holder_record = holder_record or {}
+        slots = _editor_slots(policy, choices, selected, coverage, cleaned_type)
         return CoiComposeDefaults(
-            has_general_liability=has_gl,
-            gl_limits_preset=gl_preset,
-            has_auto_liability=has_auto,
-            liability_limit=str(payload.get("liability_limit") or ""),
-            has_cargo=has_cargo,
-            cargo_limit=_money_display(payload.get("cargo_limit")),
-            cargo_deductible=cargo_ded,
-            has_reefer=has_reefer,
-            reefer_limit=reefer_limit,
-            reefer_deductible=reefer_ded,
-            ntl_options=options.get("ntl", ()),
-            gl_options=options.get("gl", ()),
+            slots=slots,
+            exclusions=choices.exclusions,
+            simple_auto=simple_auto,
+            own_damage=own_damage,
+            recorded_gl=choices.recorded_gl,
+            has_general_liability=bool("gl" in selected or coverage.has_general_liability),
+            gl_limits_preset=coverage.gl_limits_preset or GL_LIMITS_DEFAULT,
+            has_auto_liability=bool(auto or coverage.has_auto_liability),
+            liability_limit=auto.get("liability_limit", coverage.liability_limit),
+            has_cargo=cargo_enabled,
+            cargo_limit=cargo.get("cargo_limit", coverage.cargo_limit),
+            cargo_deductible=cargo.get("cargo_deductible", coverage.cargo_deductible),
+            has_reefer=cargo_enabled and cargo.get("has_reefer", coverage.has_reefer),
+            reefer_limit=cargo.get("reefer_limit", coverage.reefer_limit),
+            reefer_deductible=cargo.get("reefer_deductible", coverage.reefer_deductible),
+            ntl_options=tuple((s.key, s.label) for s in choices.options.get("ntl", ())),
+            gl_options=tuple((s.key, s.label) for s in choices.options.get("gl", ())),
+            ntl_source=selected["ntl"].key if "ntl" in selected else "",
+            gl_source=selected["gl"].key if "gl" in selected else "",
+            include_physical_damage=include_damage,
             damage_issue=damage.issue if cargo_disabled else "",
             damage_scheduled=damage.scheduled,
-            comp_deductible=comp_ded,
-            coll_deductible=coll_ded,
-            description=description,
-            description_dirty=False,
-            desc_font_size=COI_DESC_FONT_DEFAULT,
+            comp_deductible=comp if cargo_disabled else "",
+            coll_deductible=coll if cargo_disabled else "",
+            description=align_additional_insured_clause(description, coverage.line_overrides),
+            description_dirty=dirty,
+            desc_font_size=desc_font_size
+            if desc_font_size in COI_DESC_FONT_SIZES
+            else COI_DESC_FONT_DEFAULT,
             cargo_disabled=cargo_disabled,
             vehicles=vehicles,
-            gl_custom_fields=gl_custom_fields,
-            extracted_has_general_liability=has_gl,
-            extracted_has_auto_liability=has_auto,
-            extracted_has_cargo=extracted_has_cargo,
-            extracted_has_reefer=extracted_has_reefer,
+            gl_custom_fields=tuple(
+                CoiGlCustomField(name=key, label=label, value=custom_values.get(key) or fallback)
+                for _, key, label, fallback in GL_CUSTOM_FIELD_SPECS
+            ),
+            extracted_has_general_liability=bool(has_gl or "gl" in selected),
+            extracted_has_auto_liability=bool(has_auto or auto),
+            extracted_has_cargo=bool(has_cargo or cargo),
+            extracted_has_reefer=bool(has_reefer or cargo.get("has_reefer")),
             insured_name=str(payload.get("insured_name") or ""),
             insured_address=str(payload.get("insured_address") or ""),
             insured_city=str(payload.get("insured_city") or ""),
             insured_state_code=str(payload.get("insured_state_code") or ""),
             insured_zip=str(payload.get("insured_zip") or ""),
             carrier_name=str(payload.get("carrier_name") or ""),
-            naic_number=naic_number,
+            naic_number=normalize_naic(getattr(policy, "naic_number", None)) or "",
             holder_name=str(holder_record.get("name") or holder_name or ""),
             holder_address=str(holder_record.get("address") or ""),
             holder_city=str(holder_record.get("city") or ""),
             holder_state=str(holder_record.get("state") or ""),
             holder_zip=str(holder_record.get("zip") or ""),
             holder_email=str(holder_record.get("email") or ""),
-        )
-
-    def build_reactive_compose(
-        self,
-        policy,
-        *,
-        coi_type: str,
-        holder_name: str,
-        selected_vehicle_ids: tuple[int, ...] | list[int] | None,
-        coverage: CoiCoverageFormInput,
-        description: str,
-        description_dirty: bool,
-        desc_font_size: int = COI_DESC_FONT_DEFAULT,
-        reset_description: bool = False,
-    ) -> CoiComposeDefaults:
-        """Recompute the coverage/description panel in response to a coi_type or
-        coverage-toggle change, preserving whatever the operator already typed."""
-
-        workflow = COIWorkflowService(session=self.session, actor=self.actor)
-        payload = workflow.build_generation_payload(policy)
-        cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
-        if cleaned_type not in COI_TYPES:
-            cleaned_type = DEFAULT_COI_TYPE
-        cargo_disabled = cleaned_type == "Lienholder"
-        vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
-        selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
-        damage = selected_physical_damage(policy, selected_objs)
-        options = source_options(self.portfolio, policy)
-
-        include_damage = cleaned_type != "Lienholder" and coverage.include_physical_damage
-        cargo_disabled = cargo_disabled or include_damage
-        cargo_enabled = bool(coverage.has_cargo) and not cargo_disabled
-        reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
-
-        extracted_has_gl, extracted_has_auto = _liability_defaults(payload)
-        extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
-        extracted_has_reefer = bool(
-            payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
-        )
-
-        custom_values = coverage.gl_custom_values or {}
-        gl_custom_fields = tuple(
-            CoiGlCustomField(
-                name=payload_key,
-                label=label,
-                value=custom_values.get(payload_key) or fallback,
-            )
-            for _key, payload_key, label, fallback in GL_CUSTOM_FIELD_SPECS
-        )
-
-        font_size = (
-            desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
-        )
-        typed = (coverage.comp_deductible, coverage.coll_deductible)
-        if reset_description or not description_dirty:
-            desc = (
-                workflow.default_description(
-                    policy, cleaned_type, selected_objs, holder_name, typed
-                )
-                if holder_name
-                else ""
-            )
-            dirty_out = False
-        else:
-            desc = description
-            if holder_name and (cargo_disabled or coverage.ntl_source):
-                desc = workflow.refresh_vehicle_description(
-                    desc, policy, cleaned_type, selected_objs, holder_name, typed
-                )
-            dirty_out = True
-
-        return CoiComposeDefaults(
-            ntl_source=coverage.ntl_source,
-            gl_source=coverage.gl_source,
-            include_physical_damage=include_damage,
-            has_general_liability=bool(coverage.has_general_liability),
-            gl_limits_preset=(coverage.gl_limits_preset or GL_LIMITS_DEFAULT),
-            has_auto_liability=bool(coverage.has_auto_liability),
-            liability_limit=coverage.liability_limit,
-            has_cargo=cargo_enabled,
-            cargo_limit=coverage.cargo_limit,
-            cargo_deductible=coverage.cargo_deductible,
-            has_reefer=reefer_enabled,
-            reefer_limit=coverage.reefer_limit,
-            reefer_deductible=coverage.reefer_deductible,
-            ntl_options=options.get("ntl", ()),
-            gl_options=options.get("gl", ()),
-            damage_issue=damage.issue if cargo_disabled else "",
-            damage_scheduled=damage.scheduled,
-            comp_deductible=damage.comp
-            if damage and damage.scheduled
-            else coverage.comp_deductible,
-            coll_deductible=damage.coll
-            if damage and damage.scheduled
-            else coverage.coll_deductible,
-            description=desc,
-            description_dirty=dirty_out,
-            desc_font_size=font_size,
-            cargo_disabled=cargo_disabled,
-            vehicles=vehicles,
-            gl_custom_fields=gl_custom_fields,
-            extracted_has_general_liability=extracted_has_gl,
-            extracted_has_auto_liability=extracted_has_auto,
-            extracted_has_cargo=extracted_has_cargo,
-            extracted_has_reefer=extracted_has_reefer,
         )
 
     def policy_context(self, policy_id: int) -> CoiPolicyContext | None:
@@ -585,20 +611,9 @@ class CoiQueryService:
             actor=self.actor,
         ).build_generation_payload(policy)
         status = str(getattr(policy, "status", None) or "active").strip().lower() or "active"
-        eligible = status not in {"canceled", "rescinded"}
-        ineligible_reason = None
-        if not eligible:
-            ineligible_reason = (
-                f"This policy status is {status}; certificate generation may be restricted."
-            )
-        insured_name = str(payload.get("insured_name") or policy.insured_name or "").strip()
-        policy_number = str(payload.get("policy_number") or policy.policy_number or "").strip()
-        if not insured_name or not policy_number:
-            eligible = False
-            ineligible_reason = (
-                ineligible_reason
-                or "Insured name and policy number are required before composing a COI."
-            )
+        eligibility = evaluate_policy_coi_eligibility(policy, business_time.today())
+        insured_name = str(payload.get("insured_name") or "").strip()
+        policy_number = str(payload.get("policy_number") or "").strip()
         return CoiPolicyContext(
             policy_id=int(policy.id),
             policy_number=policy_number or "—",
@@ -624,7 +639,7 @@ class CoiQueryService:
             insured_zip=payload.get("insured_zip"),
             vehicle_count=len(getattr(policy, "vehicles", None) or []),
             driver_count=len(getattr(policy, "drivers", None) or []),
-            eligible=eligible,
+            eligible=not eligibility.reason,
             drivers=tuple(
                 DriverSummary(
                     full_name=str(driver.full_name or "Unnamed driver"),
@@ -633,7 +648,8 @@ class CoiQueryService:
                 )
                 for driver in (getattr(policy, "drivers", None) or [])
             ),
-            ineligible_reason=ineligible_reason,
+            ineligible_reason=eligibility.reason or None,
+            warning=eligibility.warning,
         )
 
     def search_holders(
