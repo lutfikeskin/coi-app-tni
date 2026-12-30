@@ -22,7 +22,7 @@ from core.application.errors import (
     UnsupportedMediaError,
 )
 from web.dto.errors import ErrorResponse, FieldErrorResponse
-from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
+from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
 from web.routes.shell import build_shell_context
 from web.security.unauthorized import reauthentication_response, unauthorized_response
 
@@ -42,12 +42,9 @@ def _wants_error_page(request: Request, status: int) -> bool:
             quality[media.strip()] = float(q)
         except ValueError:
             quality[media.strip()] = 0
-    if "text/html" in quality:
-        html = quality["text/html"]
-        return html > 0 and html >= quality.get("application/json", 0)
-    return "application/json" not in quality and (
-        is_htmx_request(request) or request.headers.get("sec-fetch-mode") == "navigate"
-    )
+    # Downloads can also be navigations. Only an explicit Accept opts into HTML.
+    html = quality.get("text/html", 0)
+    return html > 0 and html >= quality.get("application/json", 0)
 
 
 def _error_page(request: Request, status: int) -> Response:
@@ -68,7 +65,7 @@ def _error_page(request: Request, status: int) -> Response:
         context=context,
         status_code=status,
         headers={
-            "Vary": f"Accept, Sec-Fetch-Mode, {HTMX_VARY_HEADERS}",
+            "Vary": f"Accept, {HTMX_VARY_HEADERS}",
             "Cache-Control": "no-store",
         },
     )

@@ -159,7 +159,8 @@ def test_preview_has_one_delivery_bar(workspace, monkeypatch, tmp_path, mode, pr
 )
 def test_browser_errors_and_json_clients(workspace, path, status):
     client, *_ = workspace
-    page = client.get(path, headers={"Accept": "text/html,application/json;q=0.5"})
+    navigation = {"Sec-Fetch-Mode": "navigate"}
+    page = client.get(path, headers={**navigation, "Accept": "text/html,application/json;q=0.5"})
     assert page.status_code == status
     assert 'id="shell-nav"' in page.text and 'href="/dashboard">Back to Dashboard' in page.text
     partial = client.get(path, headers={"HX-Request": "true", "Accept": "text/html"})
@@ -168,10 +169,16 @@ def test_browser_errors_and_json_clients(workspace, path, status):
         and 'role="alert"' in partial.text
         and "<html" not in partial.text
     )
-    for accept in ("application/json", "application/json,text/html;q=0.2", "text/html;q=0"):
-        response = client.get(path, headers={"Accept": accept})
+    for accept in (
+        "*/*",
+        "application/pdf",
+        "application/json",
+        "application/json,text/html;q=0.2",
+        "text/html;q=0",
+    ):
+        response = client.get(path, headers={**navigation, "Accept": accept})
         assert response.status_code == status
-        assert response.json()["error_code"]
+        assert set(response.json()) == {"message", "error_code", "correlation_id", "field_errors"}
 
 
 def test_public_not_found_and_api(workspace):
