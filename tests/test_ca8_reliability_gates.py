@@ -43,6 +43,7 @@ from policyextract.routing import (
 )
 from policyextract.testing import ReplayProvider, build_text_pdf
 from policyextract.validation.result import (
+    derive_system_review_disposition,
     derive_system_review_from_payload,
     is_known_validation_code,
 )
@@ -1027,6 +1028,64 @@ def test_targeted_verification_normalizes_vin_and_never_remaps_onto_duplicate_ve
     assert dup_apply.payload["coverages"][1]["vehicle_vin"] == _BAD_CHECK_DIGIT_VIN
 
 
+@pytest.mark.parametrize(
+    ("other_vin", "reference", "expected"),
+    [
+        (None, f" {_VALID_VIN[:-1].lower()} ", _VALID_VIN),
+        (None, "OTHER-INVALID", "OTHER-INVALID"),
+        (None, "", ""),
+        (None, "N/A", "N/A"),
+        (_VALID_VIN[:-1].lower(), _VALID_VIN[:-1], _VALID_VIN[:-1]),
+        (_VALID_VIN, _VALID_VIN[:-1], _VALID_VIN[:-1]),
+    ],
+    ids=["unique", "unrelated", "blank", "placeholder", "duplicate-source", "occupied"],
+)
+def test_invalid_vin_correction_only_relinks_unambiguous_coverage(other_vin, reference, expected):
+    payload = _base_ca_payload()
+    payload["vehicles"][0]["vin"] = _VALID_VIN[:-1]
+    if other_vin:
+        payload["vehicles"].append({**payload["vehicles"][0], "vin": other_vin})
+    payload["coverages"].append(
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limit_structure": "deductible_only",
+            "limits": {},
+            "deductible": 500,
+            "vehicle_vin": reference,
+        }
+    )
+    targets = [
+        target
+        for target in eligible_verification_targets(payload, validate_commercial_auto(payload))
+        if target.code == "INVALID_VIN"
+    ]
+    # Correct both duplicate sources in one pass. Neither owns the shared reference.
+    corrections = [
+        {
+            "target_id": target.target_id,
+            "resolution": "CORRECTED",
+            "document_value": _VALID_VIN
+            if target.field_path == "vehicles[0].vin"
+            else "1HGCM82633A004352",
+            "page_number": 1,
+        }
+        for target in targets
+    ]
+    result = parse_and_apply_targeted_verification(
+        json.dumps(corrections), payload, targets, page_count=1
+    )
+    assert result.accepted
+    assert result.payload["vehicles"][0]["vin"] == _VALID_VIN
+    assert result.payload["coverages"][1]["vehicle_vin"] == expected
+    validated = validate_commercial_auto(result.payload)
+    if expected == _VALID_VIN:
+        assert "BROKEN_VEHICLE_REFERENCE" not in _finding_codes(validated)
+        assert derive_system_review_disposition(validated).disposition == "PASS"
+    elif expected and expected != "N/A":
+        assert "BROKEN_VEHICLE_REFERENCE" in _finding_codes(validated)
+
+
 def test_singular_underlying_policy_excess_document_is_blocked_from_business_auto():
     excess_doc = _StubProcessor(
         "Excess Policy Schedule\nUnderlying Policy: Business Auto Declarations\n"
@@ -1131,6 +1190,39 @@ def test_deductible_waiver_is_not_treated_as_declined_coverage():
     codes = {code for item in warnings for code in item.get("expected_codes") or []}
     assert "COMP" in codes
     assert "COLL" not in codes
+
+
+@pytest.mark.parametrize(
+    ("clause", "declined"),
+    [
+        ("waived for glass repair - REJECTED", True),
+        ("waived for glass repair - DECLINED", True),
+        ("waived on glass repair - REJECTED", True),
+        ("waived if glass repaired - DECLINED", True),
+        ("waived for glass repair", False),
+        ("waived for glass repair - not rejected", False),
+        ("deductible waived for glass", False),
+        ("waived for glass repair Comprehensive rejected", False),
+    ],
+)
+def test_collision_waiver_preserves_only_own_explicit_decline(clause, declined):
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    processor = SimpleNamespace(
+        get_page_count=lambda: 1, extract_text=lambda _: f"Collision {clause}"
+    )
+    signals = collect_coverage_text_signals(processor, "commercial_auto")
+    collision = next(signal for signal in signals if signal["label"] == "COLL")
+    assert collision["declined_in_source"] is declined
+    payload = _base_ca_payload()
+    payload["extraction_audit"] = {
+        "coverage_signal_audit": audit_coverage_signal_gaps(signals, payload["coverages"])
+    }
+    validated = validate_commercial_auto(payload)
+    assert ("COVERAGE_SIGNAL_OMISSION" in _finding_codes(validated)) is not declined
+    assert derive_system_review_disposition(validated).disposition == (
+        "PASS" if declined else "REVIEW"
+    )
 
 
 def test_abbreviated_um_and_uim_csl_signals_are_not_satisfied_by_split_bi_rows():
