@@ -23,6 +23,7 @@ from core.coi_payload import COIService
 from core.database import Policy
 from policyextract._util.vehicle import normalize_vin
 from policyextract.ontology.display import format_limit_for_pdf
+from policyextract.ontology.limits import _is_vehicle_scoped_coverage, coverage_to_dict
 from policyextract.ontology.registry import NON_TRUCKING_CODES
 
 
@@ -107,7 +108,14 @@ def _slot_labels(policy, data):
     if data["gl_occurrence_limit"] and all(
         codes.count(code) == 1 for code in set(codes) if code and code.startswith("GL_")
     ):
-        conflict = data["gl_med_exp_limit"] and _conflicting(policy, "MED_PAY", "per_person")
+        unattached_med_pay = {
+            c.per_person
+            for c in policy.coverages
+            if c.coverage_code == "MED_PAY"
+            and c.per_person is not None
+            and not _is_vehicle_scoped_coverage(coverage_to_dict(c))
+        }
+        conflict = data["gl_med_exp_limit"] and len(unattached_med_pay) > 1
         label = " / ".join(
             filter(None, (data["gl_occurrence_limit"], data["gl_general_aggregate"]))
         )

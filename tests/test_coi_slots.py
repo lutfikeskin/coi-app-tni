@@ -20,7 +20,7 @@ from core.application.coi_slots import (
     allocate_insurer_letters,
     evaluate_policy_coi_eligibility,
 )
-from core.application.coi_sources import source_options
+from core.application.coi_sources import _slot_labels, source_options
 from core.application.errors import ApplicationValidationError, ConflictError
 from core.database import Account, AdditionalInterest, Coverage, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -180,6 +180,33 @@ def test_symmetric_defaults_and_actual_pdf(portfolio, monkeypatch, anchor):
     assert fields["OtherPolicy_CoverageLimitAmount"] == "$150,000 Cargo\n$1,500 Ded"
 
 
+def test_package_vehicle_med_pay_does_not_conflict_with_gl(portfolio, monkeypatch):
+    session = portfolio.session
+    policy = seed_lines(session, slots=("auto",))["auto"]
+    vehicle = Vehicle(vin="1" * 17)
+    policy.vehicles.append(vehicle)
+    policy.coverages.extend(
+        [
+            Coverage(coverage_code="GL_OCCURRENCE", per_occurrence=1_000_000),
+            Coverage(coverage_code="GL_AGGREGATE", aggregate=2_000_000),
+            Coverage(coverage_code="MED_PAY", per_person=5_000),
+            Coverage(coverage_code="MED_PAY", per_person=10_000, vehicle=vehicle),
+        ]
+    )
+    session.flush()
+
+    choices = source_options(CoiQueryService(session).portfolio, policy)
+    assert choices.defaults(policy)["gl"].policy is policy
+    assert not choices.exclusions
+    fields = _fields(monkeypatch, _prepare(session, policy))
+    assert [fields[key] for key in GL_FIELDS] == ["$1,000,000", "", "", "", "$2,000,000", ""]
+
+    # Mixed policies normally leave medical expense blank. When GL has an explicit
+    # amount, the slot check must still ignore vehicle-specific Auto payments.
+    data = {**choices.options["gl"][0].data, "gl_med_exp_limit": "$5,000"}
+    assert dict(_slot_labels(policy, data))["gl"] == "$1,000,000 / $2,000,000"
+
+
 @pytest.mark.parametrize(
     ("slot", "code", "limits"),
     [
@@ -189,7 +216,7 @@ def test_symmetric_defaults_and_actual_pdf(portfolio, monkeypatch, anchor):
         ("wc", "WC_DISEASE_EACH_EMPLOYEE", {"per_person": 500_000}),
         ("wc", "WC_DISEASE_POLICY", {"aggregate": 500_000}),
         ("auto", "AUTO_LIAB_CSL", {"combined_single_limit": 2_000_000}),
-        ("gl", "MED_PAY", {"per_person": 5_000}),
+        ("gl", "MED_PAY", {"per_person": 10_000}),
         ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 250_000}),
         ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 150_000, "deductible": 3_000}),
     ],
@@ -200,6 +227,8 @@ def test_conflicting_recorded_limits_exclude_entire_source(portfolio, slot, code
     primary, disputed = seed_lines(session, slots=(anchor, slot)).values()
     if slot == "umbrella":
         disputed.coverages[0].aggregate = 2_000_000
+    if slot == "gl":
+        next(c for c in disputed.coverages if c.coverage_code == "MED_PAY").per_person = 5_000
     disputed.coverages.append(Coverage(coverage_code=code, **limits))
     session.flush()
 
