@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import date, datetime
 from typing import Any
 
@@ -315,7 +315,10 @@ def _inspect_coi_policy_rows(policies: list[Any], malformed_rows: list[dict[str,
 
 
 def inspect_raw_payload_structure(
-    raw_data: Any, extraction_goal: str
+    raw_data: Any,
+    extraction_goal: str,
+    *,
+    expected_sections: Collection[str] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run a lightweight, privacy-safe schema sanity check on the parsed LLM JSON.
 
@@ -395,7 +398,8 @@ def inspect_raw_payload_structure(
     for key in _FULL_POLICY_LIST_SECTIONS:
         value = raw_data.get(key)
         if value is None:
-            _append_unique(flags, f"missing_section:{key}")
+            if expected_sections is None or key in expected_sections:
+                _append_unique(flags, f"missing_section:{key}")
         elif not isinstance(value, list):
             _append_unique(flags, f"invalid_section_type:{key}")
             _append_malformed_row(
@@ -424,6 +428,44 @@ def _resolve_profile(ctx: ExtractionContext, profile: Any):
     return resolved
 
 
+def _expected_full_policy_sections(
+    ctx: ExtractionContext,
+    raw_data: Any,
+    profile: Any,
+    *,
+    user_policy_type: str | None = None,
+    user_document_type: str | None = None,
+) -> frozenset[str] | None:
+    resolved = profile
+    if resolved is None:
+        from policyextract.products.product_profiles import get_product_profile
+
+        raw_cls = raw_data.get("classification") if isinstance(raw_data, Mapping) else None
+        policy_type = (
+            user_policy_type
+            or (raw_cls.get("policy_type") if isinstance(raw_cls, Mapping) else None)
+            or ctx.classification.get("policy_type")
+        )
+        document_type = (
+            user_document_type
+            or (raw_cls.get("document_type") if isinstance(raw_cls, Mapping) else None)
+            or ctx.classification.get("document_type")
+        )
+        resolved = get_product_profile(policy_type, document_type)
+        if resolved is None and policy_type:
+            resolved = get_product_profile(policy_type)
+    if resolved is None:
+        return None
+    response_schema_fn = getattr(resolved, "response_schema", None)
+    if not callable(response_schema_fn):
+        return None
+    schema = response_schema_fn("full_policy")
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    if not isinstance(properties, Mapping):
+        return None
+    return frozenset(str(key) for key in properties)
+
+
 def apply_parsed_extraction(
     raw_data: dict,
     ctx: ExtractionContext,
@@ -438,7 +480,22 @@ def apply_parsed_extraction(
 
     Returns an early-exit error message, or None when processing should continue.
     """
-    schema_flags, malformed_rows = inspect_raw_payload_structure(raw_data, extraction_goal)
+    expected_sections = (
+        _expected_full_policy_sections(
+            ctx,
+            raw_data,
+            profile,
+            user_policy_type=user_policy_type,
+            user_document_type=user_document_type,
+        )
+        if extraction_goal == "full_policy"
+        else None
+    )
+    schema_flags, malformed_rows = inspect_raw_payload_structure(
+        raw_data,
+        extraction_goal,
+        expected_sections=expected_sections,
+    )
     if schema_flags:
         existing_flags = list(ctx.usage_metadata.get("schema_quality_flags") or [])
         for flag in schema_flags:

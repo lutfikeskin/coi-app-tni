@@ -15,18 +15,6 @@ COMMERCIAL_PACKAGE_HINT = PolicyTextHint(
     phrase_groups=(("commercial package policy", "commercial package declarations"),),
 )
 
-GENERAL_LIABILITY_HINT = PolicyTextHint(
-    policy_type="general_liability",
-    phrase_groups=(
-        (
-            "general liability coverage part",
-            "general liability coverage form",
-            "commercial general liability",
-            "cgl declarations",
-        ),
-    ),
-)
-
 BOP_HINT = PolicyTextHint(
     policy_type="bop",
     phrase_groups=(

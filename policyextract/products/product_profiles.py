@@ -37,6 +37,8 @@ from policyextract.registry.text_hints import (
 )
 
 from .commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from .general_liability import routing as general_liability_hints
+from .general_liability.profile import GENERAL_LIABILITY_PROFILE
 from .legacy_stubs import routing as legacy_stub_hints
 from .personal_auto import routing_hints as personal_auto_hints
 from .personal_auto.profile import PERSONAL_AUTO_PROFILE, PersonalAutoProductProfile
@@ -125,7 +127,7 @@ def _profiles_for_enabled_products(
 
 _PROFILES: dict[str, ExtractionProductProfile] = _profiles_for_enabled_products(
     default_registry(),
-    (PERSONAL_AUTO_PROFILE, COMMERCIAL_AUTO_PROFILE),
+    (PERSONAL_AUTO_PROFILE, COMMERCIAL_AUTO_PROFILE, GENERAL_LIABILITY_PROFILE),
 )
 
 
@@ -182,7 +184,7 @@ POLICY_LINE_HINTS: tuple[PolicyTextHint, ...] = (
     legacy_stub_hints.MOTOR_TRUCK_CARGO_HINT,
     personal_auto_hints.PERSONAL_AUTO_DECLARATION_HINT,
     legacy_stub_hints.COMMERCIAL_PACKAGE_HINT,
-    legacy_stub_hints.GENERAL_LIABILITY_HINT,
+    general_liability_hints.GENERAL_LIABILITY_HINT,
     legacy_stub_hints.BOP_HINT,
     legacy_stub_hints.UMBRELLA_HINT,
     personal_auto_hints.PERSONAL_AUTO_YOUR_CAR_HINT,

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from policyextract.catalog.types import CoverageDefinition
 
 # Semantic version of the catalog content, separate from product versions.
-CATALOG_VERSION = "1.0.0"
+CATALOG_VERSION = "1.1.0"
 
 
 def iter_families() -> tuple[tuple[str, tuple[CoverageDefinition, ...]], ...]:

@@ -56,7 +56,7 @@
     "actor_user_id": 7,
     "cached_input_tokens": 0,
     "completed_at": "<datetime>",
-    "config_fingerprint": "a6c68b5659849efb",
+    "config_fingerprint": "2dba441d993c4ebb",
     "contract_version": "2026.09.30.1",
     "correlation_id": "extract_rows_provider_exception_0",
     "cost": 0.0,

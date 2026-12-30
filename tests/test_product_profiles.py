@@ -42,7 +42,7 @@ EXPECTED_PARITY_HASHES = {
     "full_policy_schema": "1f55a063017e8f772e8bb77948285631016dd74befad0ad45c1757542f7bfaa1",
     "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
+    "compact_registry": "685697c857ff9a1d2961dcc51f6de68edfd6ae8ca386315c03564b1f4e1ab32f",
 }
 
 # Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
@@ -58,12 +58,24 @@ EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
     "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
 }
 
+EXPECTED_GENERAL_LIABILITY_PARITY_HASHES = {
+    "full_prompt_unpinned": "05a8f9f5de2f7549c0620f6341e738ea4a138ca1e9bc64ce634cff6984d58bed",
+    "full_prompt_pinned_with_hint": "5dad936462931ee7f9d9098a2c1c488407ee13b3c03fc5342f4e30a15074919e",
+    "coi_prompt_pinned_with_hint": "4325eb61a6317381e69578857e6f5251c2de312d4c13e3ab2521b8238c7e10c9",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "472f4a2c23bf8f09a17fea5813603ff21c68f4052e538cc8ede5daa2957a67ba",
+    "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
+    "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
+    "compact_registry": "7da1c4ae286e9d5c3720dd09684931673f80afdf5add1850dd11019a9fba046c",
+}
+
 # Milestone 3d: the request-contract hashes grouped by product module. The values
 # are the dicts above, the same objects, so a product isolation test can check
 # one product's hashes while another product's module is edited.
 PARITY_HASHES_BY_PRODUCT = {
     "commercial_auto": EXPECTED_PARITY_HASHES,
     "personal_auto": EXPECTED_PERSONAL_AUTO_PARITY_HASHES,
+    "general_liability": EXPECTED_GENERAL_LIABILITY_PARITY_HASHES,
 }
 
 
@@ -122,6 +134,7 @@ def test_parity_hashes_by_product_are_the_frozen_dicts():
     assert set(PARITY_HASHES_BY_PRODUCT) == set(registered_product_types())
     assert PARITY_HASHES_BY_PRODUCT["commercial_auto"] is EXPECTED_PARITY_HASHES
     assert PARITY_HASHES_BY_PRODUCT["personal_auto"] is EXPECTED_PERSONAL_AUTO_PARITY_HASHES
+    assert PARITY_HASHES_BY_PRODUCT["general_liability"] is EXPECTED_GENERAL_LIABILITY_PARITY_HASHES
 
 
 @pytest.mark.parametrize("product", sorted(PARITY_HASHES_BY_PRODUCT))
@@ -142,13 +155,20 @@ def test_observed_parity_hashes_see_a_change_in_one_product(monkeypatch):
 
 
 def test_auto_product_profiles_are_registered_and_scope_schemas():
-    assert set(registered_product_types()) == {"personal_auto", "commercial_auto"}
+    assert set(registered_product_types()) == {
+        "personal_auto",
+        "commercial_auto",
+        "general_liability",
+    }
     personal = get_product_profile("personal_auto")
     commercial = get_product_profile("commercial_auto")
-    assert personal is not None and commercial is not None
+    gl = get_product_profile("general_liability")
+    assert personal is not None and commercial is not None and gl is not None
     assert commercial is COMMERCIAL_AUTO_PROFILE
     assert "compliance" not in personal.response_schema("full_policy")["properties"]
     assert "compliance" in commercial.response_schema("full_policy")["properties"]
+    assert "general_liability" in gl.response_schema("full_policy")["properties"]
+    assert "vehicles" not in gl.response_schema("full_policy")["properties"]
 
 
 def test_unregistered_products_are_not_certified_profiles():
@@ -496,7 +516,7 @@ _M3D_REGISTRY_SCRIPTS = (
     (
         "from policyextract.registry import default_registry\n"
         "assert default_registry().enabled_product_ids() == "
-        "('personal_auto', 'commercial_auto')\n"
+        "('personal_auto', 'commercial_auto', 'general_liability')\n"
         + _M3D_NOTHING_ELSE_LOADED
         + _M3D_CONSTRAINT_IDENTITY_CHECK
     ),

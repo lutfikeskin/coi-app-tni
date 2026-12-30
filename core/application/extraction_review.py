@@ -19,6 +19,8 @@ from core.application.dto.extraction_review import (
     ExtractionReviewEditableField,
     ExtractionReviewEditableRow,
     ExtractionReviewField,
+    ExtractionReviewGlClassification,
+    ExtractionReviewGlDetails,
     ExtractionReviewRead,
     ExtractionReviewRelatedPolicy,
     ExtractionReviewRow,
@@ -352,10 +354,129 @@ def collection_editor_kwargs(overrides: ReviewCollectionOverrides | None) -> dic
     return result
 
 
+INVALID_GL_DETAILS_ERROR_CODE = "validation.invalid_gl_details"
+_GL_CHOICES = {
+    "coverage_trigger": ({"occurrence", "claims_made", "unknown"}, "coverage trigger"),
+    "aggregate_applies_per": (
+        {"policy", "project", "location", "other", "unknown"},
+        "aggregate basis",
+    ),
+    "deductible_or_sir_type": ({"deductible", "sir", "none", "unknown"}, "deductible/SIR type"),
+    "deductible_or_sir_basis": ({"per_occurrence", "per_claim", "unknown"}, "deductible/SIR basis"),
+}
+_GL_TEXT_FIELDS = ("retroactive_date", "aggregate_applies_other_text")
+_GL_ENDORSEMENT_FLAG_KEYS = (
+    "additional_insured_ongoing_ops",
+    "additional_insured_completed_ops",
+    "primary_and_noncontributory",
+    "waiver_of_subrogation",
+    "per_project_aggregate",
+    "per_location_aggregate",
+)
+
+
+def submitted_review_gl_details(form: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Keep editable GL values for redisplay, including invalid input and cleared fields."""
+    if str(form.get("gl_details_present") or "").strip() != "1":
+        return None
+
+    def value(field: str) -> str:
+        return str(form.get(f"gl_details.{field}") or "").strip()
+
+    submitted: dict[str, Any] = {
+        f"general_liability.{field}": value(field) or None
+        for field in (*_GL_CHOICES, *_GL_TEXT_FIELDS, "deductible_or_sir_amount")
+    }
+    submitted["general_liability.endorsements"] = {
+        **{
+            flag: value(f"endorsement_{flag}").lower() in {"1", "true", "on", "yes"}
+            for flag in _GL_ENDORSEMENT_FLAG_KEYS
+        },
+        "form_numbers": value("endorsement_form_numbers"),
+    }
+    return submitted
+
+
+def validate_review_gl_details(submitted: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Return normalized GL overrides for persistence without changing the submitted values."""
+    if submitted is None:
+        return None
+    overrides = dict(submitted)
+    field_errors: list[FieldError] = []
+    for field, (allowed, label) in _GL_CHOICES.items():
+        key = f"general_liability.{field}"
+        choice = (submitted[key] or "").lower()
+        if choice and choice not in allowed:
+            field_errors.append(FieldError(f"gl_details.{field}", f"Choose a valid {label}."))
+        overrides[key] = choice or None
+
+    endorsements = submitted["general_liability.endorsements"]
+    raw_forms = endorsements["form_numbers"]
+    text_fields = {field: submitted[f"general_liability.{field}"] for field in _GL_TEXT_FIELDS}
+    text_fields["endorsement_form_numbers"] = raw_forms
+    for field, raw in text_fields.items():
+        if raw and len(raw) > _MAX_OVERRIDE_CHARS:
+            field_errors.append(
+                FieldError(f"gl_details.{field}", f"Limit is {_MAX_OVERRIDE_CHARS} characters.")
+            )
+
+    amount = submitted["general_liability.deductible_or_sir_amount"]
+    if amount:
+        digits = amount.replace("$", "").replace(",", "").strip()
+        try:
+            parsed_amount = int(digits) if digits.isdecimal() else None
+        except ValueError:
+            parsed_amount = None
+        if parsed_amount is None:
+            field_errors.append(
+                FieldError(
+                    "gl_details.deductible_or_sir_amount",
+                    "Enter a non-negative whole dollar amount.",
+                )
+            )
+        overrides["general_liability.deductible_or_sir_amount"] = parsed_amount
+
+    if field_errors:
+        raise ApplicationValidationError(
+            "Correct the General Liability details before saving.",
+            error_code=INVALID_GL_DETAILS_ERROR_CODE,
+            field_errors=field_errors,
+        )
+
+    overrides["general_liability.endorsements"] = {
+        **endorsements,
+        "form_numbers": [item.strip() for item in re.split(r"[,;\n]+", raw_forms) if item.strip()],
+    }
+    return overrides
+
+
+def apply_product_extension_overrides(
+    payload: Mapping[str, Any],
+    overrides: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge flattened ``product_data``, existing ``product_extensions``, and review overrides."""
+    from policyextract.model.from_payload import flatten_product_data_to_extensions
+
+    merged = copy.deepcopy(dict(payload))
+    combined = flatten_product_data_to_extensions(merged.get("product_data"))
+    existing = merged.get("product_extensions")
+    if isinstance(existing, Mapping):
+        combined.update(copy.deepcopy(dict(existing)))
+    if isinstance(overrides, Mapping):
+        for key, value in overrides.items():
+            if not isinstance(key, str) or "." not in key:
+                continue
+            combined[key] = copy.deepcopy(value)
+    if combined:
+        merged["product_extensions"] = combined
+    return merged
+
+
 def resolve_review_edits(
     payload: Mapping[str, Any],
     policy_overrides: Mapping[str, str] | None = None,
     collections: ReviewCollectionOverrides | None = None,
+    product_extension_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply edits to one private copy, then derive summaries from coverage rows."""
     from core.application.policy_normalization import adapt_extraction_coverages
@@ -366,6 +487,12 @@ def resolve_review_edits(
     if collections is not None:
         raise_collection_validation_error(collections)
     merged = apply_policy_overrides(payload, policy_overrides)
+    if (
+        product_extension_overrides is not None
+        or merged.get("product_data")
+        or merged.get("product_extensions")
+    ):
+        merged = apply_product_extension_overrides(merged, product_extension_overrides)
     if collections is None:
         adapt_extraction_coverages(merged)
         return merged
@@ -485,7 +612,7 @@ def _html_date_field(value: Any) -> tuple[str, str]:
         return ("", "date")
     if _ISO_DATE_RE.fullmatch(raw):
         return (raw, "date")
-    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y"):
         try:
             return (datetime.strptime(raw, pattern).date().isoformat(), "date")
         except ValueError:
@@ -623,6 +750,8 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset(
         # The product module identity (product, VERSION, digest) recorded with
         # each result for cache validity; metadata, not policy content.
         "product_module",
+        "product_data",
+        "product_extensions",
     }
 )
 
@@ -1091,6 +1220,87 @@ def build_related_policy_summaries(
     return tuple(rows)
 
 
+def _gl_details_from_payload(
+    data: Mapping[str, Any],
+    *,
+    policy_type: str | None,
+    field_errors: Mapping[str, str] | None = None,
+) -> ExtractionReviewGlDetails | None:
+    from policyextract.model.from_payload import flatten_product_data_to_extensions
+
+    extensions = flatten_product_data_to_extensions(data.get("product_data"))
+    raw_ext = data.get("product_extensions")
+    if isinstance(raw_ext, Mapping):
+        extensions.update(dict(raw_ext))
+    has_gl_ext = any(
+        isinstance(key, str) and key.startswith("general_liability.") for key in extensions
+    )
+    if str(policy_type or "").strip().lower() != "general_liability" and not has_gl_ext:
+        return None
+
+    def _str_ext(name: str) -> str:
+        val = extensions.get(f"general_liability.{name}")
+        return "" if val is None else str(val).strip()
+
+    retro_val, retro_input_type = _html_date_field(
+        extensions.get("general_liability.retroactive_date")
+    )
+    ded_raw = extensions.get("general_liability.deductible_or_sir_amount")
+    ded_amount = "" if ded_raw is None else str(ded_raw).strip()
+
+    endorsements = extensions.get("general_liability.endorsements")
+    if not isinstance(endorsements, Mapping):
+        endorsements = {}
+    forms_raw = endorsements.get("form_numbers")
+    if isinstance(forms_raw, (list, tuple)):
+        forms_text = ", ".join(str(item).strip() for item in forms_raw if str(item or "").strip())
+    elif isinstance(forms_raw, str):
+        forms_text = forms_raw.strip()
+    else:
+        forms_text = ""
+
+    classifications_raw = extensions.get("general_liability.classifications")
+    classifications: list[ExtractionReviewGlClassification] = []
+    if isinstance(classifications_raw, (list, tuple)):
+        for row in classifications_raw[:40]:
+            if not isinstance(row, Mapping):
+                continue
+            classifications.append(
+                ExtractionReviewGlClassification(
+                    class_code=_str_cell(row.get("class_code")),
+                    description=_str_cell(row.get("description")),
+                    premium_basis=_str_cell(row.get("premium_basis")),
+                    exposure=_str_cell(row.get("exposure")),
+                    location_number=_str_cell(row.get("location_number")),
+                )
+            )
+
+    gl_errors: dict[str, str] = {}
+    for path, message in (field_errors or {}).items():
+        if isinstance(path, str) and path.startswith("gl_details."):
+            gl_errors[path.removeprefix("gl_details.")] = str(message)
+
+    return ExtractionReviewGlDetails(
+        coverage_trigger=_str_ext("coverage_trigger"),
+        retroactive_date=retro_val,
+        retroactive_date_input_type=retro_input_type,
+        aggregate_applies_per=_str_ext("aggregate_applies_per"),
+        aggregate_applies_other_text=_str_ext("aggregate_applies_other_text"),
+        deductible_or_sir_type=_str_ext("deductible_or_sir_type"),
+        deductible_or_sir_amount=ded_amount,
+        deductible_or_sir_basis=_str_ext("deductible_or_sir_basis"),
+        additional_insured_ongoing_ops=bool(endorsements.get("additional_insured_ongoing_ops")),
+        additional_insured_completed_ops=bool(endorsements.get("additional_insured_completed_ops")),
+        primary_and_noncontributory=bool(endorsements.get("primary_and_noncontributory")),
+        waiver_of_subrogation=bool(endorsements.get("waiver_of_subrogation")),
+        per_project_aggregate=bool(endorsements.get("per_project_aggregate")),
+        per_location_aggregate=bool(endorsements.get("per_location_aggregate")),
+        form_numbers=forms_text,
+        classifications=tuple(classifications),
+        errors=gl_errors,
+    )
+
+
 def build_extraction_review_read(
     *,
     job_uuid: str,
@@ -1308,6 +1518,12 @@ def build_extraction_review_read(
     selected_action = (selected_duplicate_action or "").strip()
     if not selected_action and preview is not None:
         selected_action = str(preview.duplicate_action or "")
+    gl_details = _gl_details_from_payload(
+        cleaned,
+        policy_type=str(policy_type or ""),
+        field_errors=policy_field_errors,
+    )
+    hide_empty_auto_schedules = str(policy_type or "").strip().lower() == "general_liability"
 
     return ExtractionReviewRead(
         job_uuid=job_uuid,
@@ -1360,6 +1576,8 @@ def build_extraction_review_read(
         diff_rows=diff_rows,
         related_policies=related_policies,
         selected_duplicate_action=selected_action,
+        gl_details=gl_details,
+        hide_empty_auto_schedules=hide_empty_auto_schedules,
     )
 
 

@@ -75,7 +75,7 @@ def test_empty_required_fields_are_rejected():
 
 def test_unregistered_product_type_is_rejected():
     with pytest.raises(ApplicationValidationError) as exc_info:
-        _intake(policy_type="general_liability")
+        _intake(policy_type="bop")
     assert exc_info.value.field_errors[0].field == "policy_type"
 
 

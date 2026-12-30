@@ -83,7 +83,7 @@ from tests.products.package_contract import resolve_hook as _resolve_hook
 def test_registered_products_are_the_enabled_manifests_in_registry_order():
     registry = default_registry()
     assert registered_product_types() == registry.enabled_product_ids()
-    assert registered_product_types() == ("personal_auto", "commercial_auto")
+    assert registered_product_types() == ("personal_auto", "commercial_auto", "general_liability")
     for manifest in registry.manifests:
         if manifest.status != "enabled":
             assert get_product_profile(manifest.product_id) is None, manifest.product_id
@@ -352,11 +352,14 @@ def test_profiles_dict_is_built_from_the_enabled_manifests():
 
 def test_an_enabled_manifest_without_a_profile_is_refused():
     commercial = get_product_profile("commercial_auto")
-    with pytest.raises(RegistryConflictError, match=r"without a profile \['personal_auto'\]"):
+    with pytest.raises(
+        RegistryConflictError,
+        match=r"without a profile \['personal_auto', 'general_liability'\]",
+    ):
         product_profiles._profiles_for_enabled_products(default_registry(), (commercial,))
 
 
-@pytest.mark.parametrize("product", ["bop", "general_liability", "workers_comp"])
+@pytest.mark.parametrize("product", ["bop", "umbrella", "workers_comp"])
 def test_a_profile_without_an_enabled_manifest_is_refused(product):
     stray = _profile_copy("personal_auto", policy_type=product)
     with pytest.raises(
@@ -397,7 +400,8 @@ _IMPORT_ORDER_SCRIPTS = (
     "from policyextract.products import product_profiles\n"
     "schema = build_complete_policy_schema('personal_auto')\n"
     "assert schema is product_profiles._PROFILES['personal_auto'].response_schema('full_policy')\n"
-    "assert tuple(product_profiles._PROFILES) == ('personal_auto', 'commercial_auto')\n"
+    "assert tuple(product_profiles._PROFILES) == "
+    "('personal_auto', 'commercial_auto', 'general_liability')\n"
     "print('ok')",
 )
 

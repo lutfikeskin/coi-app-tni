@@ -160,6 +160,27 @@ class PolicyInterestRowView:
 
 
 @dataclass(frozen=True)
+class PolicyGlClassificationRowView:
+    class_code: str
+    description: str
+    premium_basis: str
+    exposure: str
+    location_number: str
+
+
+@dataclass(frozen=True)
+class PolicyGlDetailsView:
+    coverage_trigger: str
+    retroactive_date: str
+    aggregate_applies_per: str
+    deductible_or_sir: str
+    endorsements: tuple[str, ...]
+    form_numbers: tuple[str, ...]
+    classifications: tuple[PolicyGlClassificationRowView, ...]
+    has_details: bool
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -188,6 +209,8 @@ class PolicyDetailView:
     vehicle_rows: tuple[PolicyVehicleRowView, ...] = ()
     driver_rows: tuple[PolicyDriverRowView, ...] = ()
     interest_rows: tuple[PolicyInterestRowView, ...] = ()
+    gl_details: PolicyGlDetailsView | None = None
+    hide_empty_auto_schedules: bool = False
 
 
 @dataclass(frozen=True)
@@ -1483,6 +1506,133 @@ def present_policy_detail(
             )
             for interest in policy.additional_interests
         ),
+        gl_details=_present_policy_gl_details(policy),
+        hide_empty_auto_schedules=(
+            str(policy.policy_type or "").strip().lower() == "general_liability"
+        ),
+    )
+
+
+_GL_TRIGGER_LABELS = {
+    "occurrence": "Occurrence",
+    "claims_made": "Claims-Made",
+    "unknown": "Unknown",
+}
+_GL_AGGREGATE_LABELS = {
+    "policy": "Policy",
+    "project": "Project",
+    "location": "Location",
+    "other": "Other",
+    "unknown": "Unknown",
+}
+_GL_DEDUCTIBLE_TYPE_LABELS = {
+    "deductible": "Deductible",
+    "sir": "Self-Insured Retention (SIR)",
+    "none": "None",
+    "unknown": "Unknown",
+}
+_GL_DEDUCTIBLE_BASIS_LABELS = {
+    "per_occurrence": "Per Occurrence",
+    "per_claim": "Per Claim",
+    "unknown": "Unknown",
+}
+_GL_ENDORSEMENT_LABELS = (
+    ("additional_insured_ongoing_ops", "Additional Insured (Ongoing Ops)"),
+    ("additional_insured_completed_ops", "Additional Insured (Completed Ops)"),
+    ("primary_and_noncontributory", "Primary & Noncontributory"),
+    ("waiver_of_subrogation", "Waiver of Subrogation"),
+    ("per_project_aggregate", "Per-Project Aggregate"),
+    ("per_location_aggregate", "Per-Location Aggregate"),
+)
+
+
+def _present_policy_gl_details(policy: PolicyDetail) -> PolicyGlDetailsView | None:
+    extensions = policy.product_extensions or {}
+    has_gl_ext = any(
+        isinstance(key, str) and key.startswith("general_liability.") for key in extensions
+    )
+    if str(policy.policy_type or "").strip().lower() != "general_liability" and not has_gl_ext:
+        return None
+
+    def _ext_str(name: str) -> str:
+        val = extensions.get(f"general_liability.{name}")
+        return "" if val is None else str(val).strip()
+
+    trigger_raw = _ext_str("coverage_trigger").lower()
+    coverage_trigger = _GL_TRIGGER_LABELS.get(trigger_raw, trigger_raw.replace("_", " ").title())
+    retroactive_date = _ext_str("retroactive_date")
+
+    agg_raw = _ext_str("aggregate_applies_per").lower()
+    agg_label = _GL_AGGREGATE_LABELS.get(agg_raw, agg_raw.replace("_", " ").title())
+    agg_other = _ext_str("aggregate_applies_other_text")
+    if agg_raw == "other" and agg_other:
+        aggregate_applies_per = f"Other ({agg_other})"
+    else:
+        aggregate_applies_per = agg_label
+
+    ded_type_raw = _ext_str("deductible_or_sir_type").lower()
+    ded_type_label = _GL_DEDUCTIBLE_TYPE_LABELS.get(
+        ded_type_raw, ded_type_raw.replace("_", " ").title()
+    )
+    ded_amount_raw = extensions.get("general_liability.deductible_or_sir_amount")
+    ded_amount_label = ""
+    if isinstance(ded_amount_raw, int) and not isinstance(ded_amount_raw, bool):
+        ded_amount_label = format_currency(ded_amount_raw)
+    elif ded_amount_raw is not None and str(ded_amount_raw).strip().isdigit():
+        ded_amount_label = format_currency(int(str(ded_amount_raw).strip()))
+    ded_basis_raw = _ext_str("deductible_or_sir_basis").lower()
+    ded_basis_label = _GL_DEDUCTIBLE_BASIS_LABELS.get(
+        ded_basis_raw, ded_basis_raw.replace("_", " ").title()
+    )
+    ded_parts = [part for part in (ded_type_label, ded_amount_label, ded_basis_label) if part]
+    deductible_or_sir = " · ".join(ded_parts)
+
+    raw_endorsements = extensions.get("general_liability.endorsements")
+    endorsement_map = raw_endorsements if isinstance(raw_endorsements, dict) else {}
+    endorsement_labels = tuple(
+        label for key, label in _GL_ENDORSEMENT_LABELS if endorsement_map.get(key) is True
+    )
+    raw_forms = endorsement_map.get("form_numbers")
+    form_numbers = (
+        tuple(str(item).strip() for item in raw_forms if str(item or "").strip())
+        if isinstance(raw_forms, (list, tuple))
+        else ()
+    )
+
+    raw_classes = extensions.get("general_liability.classifications")
+    classifications = []
+    if isinstance(raw_classes, (list, tuple)):
+        for row in raw_classes:
+            if not isinstance(row, dict):
+                continue
+            classifications.append(
+                PolicyGlClassificationRowView(
+                    class_code=str(row.get("class_code") or "").strip(),
+                    description=str(row.get("description") or "").strip(),
+                    premium_basis=str(row.get("premium_basis") or "").strip(),
+                    exposure=str(row.get("exposure") or "").strip(),
+                    location_number=str(row.get("location_number") or "").strip(),
+                )
+            )
+
+    has_details = bool(
+        coverage_trigger
+        or retroactive_date
+        or aggregate_applies_per
+        or deductible_or_sir
+        or endorsement_labels
+        or form_numbers
+        or classifications
+    )
+    return PolicyGlDetailsView(
+        coverage_trigger=coverage_trigger,
+        retroactive_date=retroactive_date,
+        aggregate_applies_per=aggregate_applies_per,
+        deductible_or_sir=deductible_or_sir,
+        endorsements=endorsement_labels,
+        form_numbers=form_numbers,
+        classifications=tuple(classifications),
+        has_details=has_details,
     )
 
 

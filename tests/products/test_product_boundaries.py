@@ -150,7 +150,12 @@ def cross_product_imports(
 def test_the_product_packages_are_the_registered_products_and_the_legacy_stubs():
     from policyextract.products.product_profiles import registered_product_types
 
-    assert product_packages(PRODUCTS_DIR) == ("commercial_auto", "legacy_stubs", "personal_auto")
+    assert product_packages(PRODUCTS_DIR) == (
+        "commercial_auto",
+        "general_liability",
+        "legacy_stubs",
+        "personal_auto",
+    )
     assert set(registered_product_types()) < set(product_packages(PRODUCTS_DIR))
 
 
@@ -168,6 +173,8 @@ def test_the_check_reads_every_product_module():
     assert {
         "commercial_auto/profile.py",
         "commercial_auto/manifest.py",
+        "general_liability/profile.py",
+        "general_liability/manifest.py",
         "personal_auto/profile.py",
         "personal_auto/prompts.py",
         "personal_auto/schema.py",

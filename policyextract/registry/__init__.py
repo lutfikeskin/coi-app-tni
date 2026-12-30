@@ -28,10 +28,11 @@ __all__ = [
 def default_manifest_sources():
     """Return ``(module name, manifests)`` for every product manifest module."""
     from policyextract.products.commercial_auto import manifest as commercial_auto
+    from policyextract.products.general_liability import manifest as general_liability
     from policyextract.products.legacy_stubs import manifest as legacy_stubs
     from policyextract.products.personal_auto import manifest as personal_auto
 
-    modules = (personal_auto, commercial_auto, legacy_stubs)
+    modules = (personal_auto, commercial_auto, general_liability, legacy_stubs)
     return tuple((module.__name__, module.MANIFESTS) for module in modules)
 
 

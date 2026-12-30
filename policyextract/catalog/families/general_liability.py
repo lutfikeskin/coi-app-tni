@@ -56,9 +56,60 @@ GL_PRODUCTS_COMP_OPS = CoverageDefinition(
     requires_limit=True,
     legacy_vocabulary_index=26,
 )
+GL_PERSONAL_ADV_INJURY = CoverageDefinition(
+    code="GL_PERSONAL_ADV_INJURY",
+    family=CoverageFamily.GENERAL_LIABILITY,
+    display_name="Personal & Advertising Injury",
+    shape=shapes.OCCURRENCE,
+    line_tag=LineOfBusiness.GENERAL_LIABILITY,
+    legacy_registry_index=32,
+    prompt_aliases=(
+        "personal and advertising injury",
+        "personal & advertising injury",
+        "personal adv injury",
+    ),
+    audit_patterns=(r"\b(personal\s*(?:&|and)\s*adv(?:ertising)?\s*injury)\b",),
+    requires_limit=True,
+    legacy_vocabulary_index=27,
+    normalization_aliases=(
+        "personal and advertising injury",
+        "personal & advertising injury",
+        "personal adv injury",
+    ),
+    legacy_alias_index=22,
+)
+GL_DAMAGE_RENTED_PREMISES = CoverageDefinition(
+    code="GL_DAMAGE_RENTED_PREMISES",
+    family=CoverageFamily.GENERAL_LIABILITY,
+    display_name="Damage to Rented Premises",
+    shape=shapes.OCCURRENCE,
+    line_tag=LineOfBusiness.GENERAL_LIABILITY,
+    legacy_registry_index=33,
+    prompt_aliases=(
+        "damage to rented premises",
+        "damage to premises rented to you",
+        "fire damage",
+        "fire legal liability",
+    ),
+    audit_patterns=(
+        r"\b(damage\s+to\s+(?:premises\s+)?rented\s+(?:to\s+you|premises)|"
+        r"fire\s+(?:damage|legal\s+liability))\b",
+    ),
+    requires_limit=True,
+    legacy_vocabulary_index=28,
+    normalization_aliases=(
+        "damage to rented premises",
+        "damage to premises rented to you",
+        "fire damage",
+        "fire legal liability",
+    ),
+    legacy_alias_index=23,
+)
 
 DEFINITIONS = (
     GL_OCCURRENCE,
     GL_AGGREGATE,
     GL_PRODUCTS_COMP_OPS,
+    GL_PERSONAL_ADV_INJURY,
+    GL_DAMAGE_RENTED_PREMISES,
 )

@@ -102,6 +102,36 @@ class ExtractionReviewRejectedCoverage:
 
 
 @dataclass(frozen=True)
+class ExtractionReviewGlClassification:
+    class_code: str
+    description: str
+    premium_basis: str
+    exposure: str
+    location_number: str
+
+
+@dataclass(frozen=True)
+class ExtractionReviewGlDetails:
+    coverage_trigger: str = ""
+    retroactive_date: str = ""
+    retroactive_date_input_type: str = "date"
+    aggregate_applies_per: str = ""
+    aggregate_applies_other_text: str = ""
+    deductible_or_sir_type: str = ""
+    deductible_or_sir_amount: str = ""
+    deductible_or_sir_basis: str = ""
+    additional_insured_ongoing_ops: bool = False
+    additional_insured_completed_ops: bool = False
+    primary_and_noncontributory: bool = False
+    waiver_of_subrogation: bool = False
+    per_project_aggregate: bool = False
+    per_location_aggregate: bool = False
+    form_numbers: str = ""
+    classifications: tuple[ExtractionReviewGlClassification, ...] = ()
+    errors: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ExtractionReviewRead:
     """Display-safe review snapshot; never includes raw model text or PDF bytes."""
 
@@ -159,6 +189,8 @@ class ExtractionReviewRead:
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
     rejected_coverages: tuple[ExtractionReviewRejectedCoverage, ...] = ()
+    gl_details: ExtractionReviewGlDetails | None = None
+    hide_empty_auto_schedules: bool = False
 
 
 TERMINAL_REVIEW_DISPOSITIONS = frozenset({"saved", "noop_acknowledged", "discarded"})

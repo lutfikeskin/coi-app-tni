@@ -360,6 +360,19 @@ class Frozen:
 CA_DEC_LINES = replay_fixture("commercial_auto_dec").pdf_lines
 CA_COI_LINES = replay_fixture("commercial_auto_coi").pdf_lines
 PA_DEC_LINES = replay_fixture("personal_auto_dec").pdf_lines
+GL_DEC_LINES = (
+    "Example Mutual Insurance Company",
+    "Commercial General Liability Declarations",
+    "Policy Number CGL-0000001",
+    "Named Insured Example Builders LLC",
+    "Effective Date 01/01/2026 Expiration Date 01/01/2027",
+    "Each Occurrence Limit $1,000,000",
+    "General Aggregate Limit $2,000,000",
+    "Products/Completed Operations Aggregate $2,000,000",
+    "Personal & Advertising Injury $1,000,000",
+    "Damage to Premises Rented to You $100,000",
+    "Medical Expense $5,000",
+)
 # No product or document-type marker, so routing must ask the classifier.
 NEUTRAL_CA_LINES = (
     "Example Mutual Insurance Company",
@@ -401,6 +414,7 @@ CA_DEC_CARRIER_LINES = tuple(
 CA_DEC = "commercial_auto_dec.json"
 CA_COI = "commercial_auto_coi.json"
 PA_DEC = "personal_auto_dec.json"
+GL_DEC = "general_liability_dec.json"
 CLASSIFICATION = "classification_commercial_auto_dec.json"
 INVALID_VIN_VERIFICATION_FIXTURE = "commercial_auto_vin_unresolved_verification.json"
 ONE_SHOT = "universal_one_shot"
@@ -632,6 +646,12 @@ CASES: dict[str, ReplayCase] = {
         user_policy_type="personal_auto",
         user_document_type="declarations_page",
     ),
+    "general_liability_dec": ReplayCase(
+        pdf_lines=GL_DEC_LINES,
+        responses=((ONE_SHOT, _fixture_text(GL_DEC)),),
+        user_policy_type="general_liability",
+        user_document_type="declarations_page",
+    ),
     "invalid_vin": _pinned_ca_dec(
         _fixture_text(CA_DEC).replace(SYNTHETIC_VIN, "INVALIDVIN"),
         CA_DEC_LINES,
@@ -641,6 +661,7 @@ CASES: dict[str, ReplayCase] = {
     "hinted_commercial_auto_dec": ReplayCase(CA_DEC_LINES, ((ONE_SHOT, _fixture_text(CA_DEC)),)),
     "hinted_commercial_auto_coi": ReplayCase(CA_COI_LINES, ((COI, _fixture_text(CA_COI)),)),
     "hinted_personal_auto_dec": ReplayCase(PA_DEC_LINES, ((ONE_SHOT, _fixture_text(PA_DEC)),)),
+    "hinted_general_liability_dec": ReplayCase(GL_DEC_LINES, ((ONE_SHOT, _fixture_text(GL_DEC)),)),
     # Unpinned with no hints: routing comes from the recorded classifier.
     "classifier_commercial_auto_dec": ReplayCase(
         NEUTRAL_CA_LINES,
@@ -702,13 +723,15 @@ CASES: dict[str, ReplayCase] = {
 # Per-request digests. Cases that share a digest sent identical requests: the
 # extraction prompt depends on the route and on a carrier hint matched in the
 # early-page text, not on any other PDF text or on the response.
-REQ_CA_DEC_PINNED = "a07f0669818cd888ea39e97430cd26610b9764f9eff18ea5c36335d764fb5ed0"
-REQ_CA_DEC_PINNED_CARRIER_HINT = "fcde71d0deea768d9b4356e2ad073c49844cb4ef4106e99626f82f3b6df75960"
-REQ_CA_COI_PINNED = "50a8236039d3b156589b102988413d282602249ba649471b062082d6b58ce888"
+REQ_CA_DEC_PINNED = "4360b6fbdb1cd69a14f8739abf5db54601f5c4b78df4f5122befe1ae78933ec8"
+REQ_CA_DEC_PINNED_CARRIER_HINT = "f6589af221606040475d480fe9a7e74ca11b4c84e74ee31b58da6e8575ba3b6a"
+REQ_CA_COI_PINNED = "4bc6729ebb203797f83a20018a9a333a5f7c3f0975580c71f3e05d7a4c0b6ba6"
 REQ_PA_DEC_PINNED = "6319944f6fcd7ac9958548fabc43e0b621009b37eb2e05b614e01ba66c272e5b"
-REQ_CA_DEC_UNPINNED = "ef8542dd18a1c1277b16dcdbb26f5594ea4d2c7bc60dfc995fea7965f77836d9"
-REQ_CA_COI_UNPINNED = "904acd4a629f252824ba1019eefa6775544c05fc7b5de35479ca18cff877cead"
+REQ_GL_DEC_PINNED = "08ddcf01d4d2dcc9967de1c7721615d88716677b41cad30d9835306caa3a4ae6"
+REQ_CA_DEC_UNPINNED = "992d1f183ad415bc27913a5f2c7d5e8fadc25bb23070490637de75df321f8bd9"
+REQ_CA_COI_UNPINNED = "53ec8bd7fa6df3c567145e474572f34bea3148487160319828b4737a949fb23c"
 REQ_PA_DEC_UNPINNED = "7a09ca5bdc71e591fb1af9e0998f1e6fae1c7ed8f346d58541bf6d1d84c6fc44"
+REQ_GL_DEC_UNPINNED = "d19acb982324acef8015e107d4eb9b27c4c83485f394793cffb7357d0a81a477"
 REQ_CLASSIFICATION = "6f85381fee7ed8413661f107ac432ac41a9b365392f8a4eb492d072613798685"
 REQ_VERIFY_INVALIDVIN = "c8850d1afaa111e9094723ca57d799d2df707d192209789d4442fdfabfb1651d"
 REQ_VERIFY_VIN_WITH_O = "1c07d3e7fe425c1ff687dd7d8514e39e829095aab4dcfdf82348c1f0d27e9c80"
@@ -770,6 +793,12 @@ USAGE_PA_DEC = {
     "file_size_bytes": 932,
     "native_text_char_count": 174,
 }
+USAGE_GL_DEC = {
+    **USAGE_CA_DEC,
+    "coverage_text_signal_count": 5,
+    "file_size_bytes": 1327,
+    "native_text_char_count": 413,
+}
 # Extraction plus the one verifier call: both calls are counted.
 USAGE_CA_DEC_VERIFIED = {
     **USAGE_CA_DEC,
@@ -803,6 +832,11 @@ FROZEN: dict[str, Frozen] = {
         ((ONE_SHOT, REQ_PA_DEC_PINNED),),
         USAGE_PA_DEC,
     ),
+    "general_liability_dec": Frozen(
+        "127b8ff7287f501a79fae25e33cfb832e074c8f001da80324e7e0aa0de3084b7",
+        ((ONE_SHOT, REQ_GL_DEC_PINNED),),
+        USAGE_GL_DEC,
+    ),
     "invalid_vin": Frozen(
         "d1ee5030ab0465298e83d075cbd8ee12e0933cdd3aa13b36d0e1383ebbcb5c71",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_INVALIDVIN)),
@@ -822,6 +856,11 @@ FROZEN: dict[str, Frozen] = {
         "96a75832eb7c7a9ce655a620f3fd80f45cb47b10f1b7ea321da1026165c3e5c4",
         ((ONE_SHOT, REQ_PA_DEC_UNPINNED),),
         {**USAGE_PA_DEC, "extraction_mode": "auto"},
+    ),
+    "hinted_general_liability_dec": Frozen(
+        "254b543a93d03bbdd7ce95d63c4f9f4b6d8aae642094a6c53caa9d1c764e64e3",
+        ((ONE_SHOT, REQ_GL_DEC_UNPINNED),),
+        {**USAGE_GL_DEC, "extraction_mode": "auto"},
     ),
     # Usage counts both calls; ReplayProvider reports the same usage for each.
     "classifier_commercial_auto_dec": Frozen(
@@ -906,7 +945,7 @@ FROZEN: dict[str, Frozen] = {
         "0fb016467a4d8c6a40632e3a5f54a9c76124086b4f9a58d27be7ec8e5ff35058"
     ),
     "two_gl_aggregates": _pinned_dec(
-        "1240bdae906fdae1cd3115f549ce70e791fe636f1424e80ea15da356dd33aba5"
+        "46d9b35ff5c05fc6bfc27c4df23890715b2dfb5caa063640ae5665e4d9ab43ac"
     ),
     "wmi_vin_null_make": _pinned_dec(
         "bfd48c6ad9755c7568bc536a7e824db93032481731b14763572460f5f16a5403"
@@ -984,6 +1023,7 @@ CASES_BY_PRODUCT: dict[str, tuple[str, ...]] = {
         "bare_deadhead_alias",
         "two_ntl_csl",
     ),
+    "general_liability": ("general_liability_dec", "hinted_general_liability_dec"),
 }
 
 
@@ -994,6 +1034,7 @@ def test_cases_by_product_partition_the_cases_exactly():
     assert {product: len(case_ids) for product, case_ids in CASES_BY_PRODUCT.items()} == {
         "personal_auto": 2,
         "commercial_auto": 33,
+        "general_liability": 2,
     }
 
 
@@ -1605,6 +1646,34 @@ def test_personal_auto_declarations_replay_hash_is_frozen(mock_db_session, repla
     _assert_frozen(run, "personal_auto_dec", replay_env)
 
 
+def test_general_liability_declarations_replay_hash_is_frozen(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "general_liability_dec")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert data["validation"]["summary"]["total_count"] == 0
+    assert _request_types(run) == [ONE_SHOT]
+    assert run.run_row.routing_source == "user_pinned"
+    assert data["policy_data_source"] == "full_policy"
+    assert _codes(data) == [
+        "GL_OCCURRENCE",
+        "GL_AGGREGATE",
+        "GL_PRODUCTS_COMP_OPS",
+        "GL_PERSONAL_ADV_INJURY",
+        "GL_DAMAGE_RENTED_PREMISES",
+        "MED_PAY",
+    ]
+    assert data["policy"]["gl_occurrence_limit"] == "$1,000,000"
+    assert data["policy"]["gl_general_aggregate"] == "$2,000,000"
+    assert data["policy"]["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert data["policy"]["gl_personal_adv_limit"] == "$1,000,000"
+    assert data["policy"]["gl_fire_damage_limit"] == "$100,000"
+    assert data["policy"]["gl_med_exp_limit"] == "$5,000"
+    assert data["product_data"]["general_liability"]["coverage_trigger"] == "occurrence"
+    assert data["product_data"]["general_liability"]["aggregate_applies_per"] == "project"
+    assert "verification" not in data
+    _assert_frozen(run, "general_liability_dec", replay_env)
+
+
 def test_invalid_vin_replay_blocks(mock_db_session, replay_env):
     run = _replay(mock_db_session, "invalid_vin")
     data = run.data
@@ -1665,6 +1734,13 @@ def test_replay_hash_detects_payload_change(mock_db_session, replay_env):
             "coi_summary",
         ),
         ("hinted_personal_auto_dec", ONE_SHOT, "personal_auto", "declarations_page", "full_policy"),
+        (
+            "hinted_general_liability_dec",
+            ONE_SHOT,
+            "general_liability",
+            "declarations_page",
+            "full_policy",
+        ),
     ],
 )
 def test_text_hint_routed_replay_is_frozen(

@@ -109,6 +109,25 @@ SYSTEM_REASON_LABELS: dict[str, str] = {
     "TRUNCATED_PACKET_REVIEW": (
         "This PDF exceeded the automatic page budget; omitted pages were excluded and must be reviewed against the full PDF."
     ),
+    # General Liability product validation codes
+    "MISSING_GL_OCCURRENCE": (
+        "General Liability coverages are missing an Each Occurrence limit; verify against the PDF."
+    ),
+    "MISSING_GL_AGGREGATE": (
+        "General Liability coverages are missing a General Aggregate limit; verify against the PDF."
+    ),
+    "CLAIMS_MADE_MISSING_RETRO_DATE": (
+        "Claims-made General Liability policy is missing a retroactive date; verify against the PDF."
+    ),
+    "INVALID_GL_SUBLIMIT_ORDER": (
+        "General Liability sub-limits conflict with the Each Occurrence limit; verify against the PDF."
+    ),
+    "UNEXPECTED_VEHICLE_SCHEDULE": (
+        "Standalone General Liability extraction includes vehicles; verify whether this is a package or auto policy."
+    ),
+    "AMBIGUOUS_GL_TRIGGER": (
+        "General Liability coverage trigger (Occurrence vs Claims-Made) is missing or unclear; verify against the PDF."
+    ),
 }
 
 

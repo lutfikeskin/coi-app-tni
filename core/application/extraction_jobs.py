@@ -179,7 +179,13 @@ _DRAFT_ROWS_BY_COLLECTION = {
 
 
 _ALLOWED_REVIEW_DRAFT_KEYS = frozenset(
-    {"policy_overrides", "collection_flags", "match_meta", *_DRAFT_ROWS_BY_COLLECTION.values()}
+    {
+        "policy_overrides",
+        "collection_flags",
+        "match_meta",
+        "product_extension_overrides",
+        *_DRAFT_ROWS_BY_COLLECTION.values(),
+    }
 )
 
 
@@ -202,6 +208,11 @@ def _validate_review_draft_payload(payload: object) -> dict:
     ):
         raise invalid
     if not isinstance(payload.get("match_meta", {}), dict):
+        raise invalid
+    ext_overrides = payload.get("product_extension_overrides", {})
+    if not isinstance(ext_overrides, dict) or any(
+        not isinstance(key, str) for key in ext_overrides
+    ):
         raise invalid
     flags = payload.get("collection_flags", {})
     if not isinstance(flags, dict) or not flags.keys() <= _DRAFT_ROWS_BY_COLLECTION.keys():
@@ -660,6 +671,7 @@ class JobReviewSaveCommand:
     idempotency_key: str
     policy_overrides: Mapping[str, object] | None = None
     collection_overrides: ReviewCollectionOverrides | None = None
+    product_extension_overrides: Mapping[str, object] | None = None
     duplicate_action: str | None = None
     confirm_existing_update: bool = False
     review_identity: ReviewIdentityDecision | None = None
@@ -1810,6 +1822,7 @@ class ExtractionJobService:
         confidence_filter: str = "",
         submitted_policy_overrides: Mapping[str, str] | None = None,
         submitted_collections: ReviewCollectionOverrides | None = None,
+        submitted_product_extensions: Mapping[str, object] | None = None,
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         caller_in_tx = self.session.in_transaction()
@@ -1946,6 +1959,7 @@ class ExtractionJobService:
             snapshot_summary=summary,
             submitted_policy_overrides=submitted_policy_overrides,
             submitted_collections=submitted_collections,
+            submitted_product_extensions=submitted_product_extensions,
             policy_field_errors=policy_field_errors,
             has_source_document=has_source_document,
             document_href=document_href,
@@ -2056,6 +2070,7 @@ class ExtractionJobService:
         replace_legacy_limit_edits: bool = False,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        product_extension_overrides: Mapping[str, object] | None = None,
         match_meta: Mapping[str, object] | None = None,
     ) -> ExtractionReviewRead | ReviewDraftSaved:
         caller_in_tx = self.session.in_transaction()
@@ -2145,11 +2160,16 @@ class ExtractionJobService:
 
         # A partial post replaces only the collections present in that post.
         flags = dict(prior_draft.get("collection_flags", {}))
+        merged_ext_overrides = dict(prior_draft.get("product_extension_overrides") or {})
+        if isinstance(product_extension_overrides, Mapping):
+            merged_ext_overrides.update(dict(product_extension_overrides))
         draft_payload = {
             "policy_overrides": overrides,
             "collection_flags": flags,
             "match_meta": {**prior_draft.get("match_meta", {}), **(match_meta or {})},
         }
+        if merged_ext_overrides:
+            draft_payload["product_extension_overrides"] = merged_ext_overrides
         for key, rows_key in _DRAFT_ROWS_BY_COLLECTION.items():
             if collection_overrides is not None and getattr(collection_overrides, key) is not None:
                 flags[key] = True
@@ -2334,6 +2354,7 @@ class ExtractionJobService:
             idempotency_key=command.idempotency_key,
             policy_overrides=command.policy_overrides,
             collection_overrides=command.collection_overrides,
+            product_extension_overrides=command.product_extension_overrides,
             duplicate_action=command.duplicate_action,
             confirm_existing_update=command.confirm_existing_update,
             confirm_customer_id=identity.confirm_customer_id,
@@ -2355,6 +2376,7 @@ class ExtractionJobService:
         idempotency_key: str,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        product_extension_overrides: Mapping[str, object] | None = None,
         duplicate_action: str | None = None,
         confirm_existing_update: bool = False,
         confirm_customer_id: int | None = None,
@@ -2381,7 +2403,11 @@ class ExtractionJobService:
             return existing
 
         # B1: Fast-save MUST strictly reject any submitted field overrides/edits.
-        if require_pass and (bool(policy_overrides) or collection_overrides is not None):
+        if require_pass and (
+            bool(policy_overrides)
+            or collection_overrides is not None
+            or product_extension_overrides is not None
+        ):
             raise ApplicationValidationError(
                 "Fast-save cannot accept submitted field edits. Open review to edit and save.",
                 error_code=FAST_SAVE_OVERRIDES_ERROR_CODE,
@@ -2484,7 +2510,18 @@ class ExtractionJobService:
             collection_overrides,
         )
 
-        reviewed = resolve_review_edits(artifact, merged_policy, merged_collections)
+        merged_ext_overrides: dict[str, object] = {}
+        if draft is not None and isinstance(draft.get("product_extension_overrides"), dict):
+            merged_ext_overrides.update(dict(draft["product_extension_overrides"]))
+        if isinstance(product_extension_overrides, Mapping):
+            merged_ext_overrides.update(dict(product_extension_overrides))
+
+        reviewed = resolve_review_edits(
+            artifact,
+            merged_policy,
+            merged_collections,
+            product_extension_overrides=merged_ext_overrides or None,
+        )
 
         match_meta = draft.get("match_meta") if isinstance(draft, dict) else None
         if not isinstance(match_meta, dict):
@@ -2878,6 +2915,7 @@ class ExtractionJobService:
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
         submitted_policy_overrides: Mapping[str, str] | None = None,
+        submitted_product_extensions: Mapping[str, object] | None = None,
         preloaded_draft: dict | None,
     ) -> ExtractionReviewRead:
         summary = (
@@ -2955,6 +2993,11 @@ class ExtractionJobService:
             if key not in FLAT_LIMIT_POLICY_KEYS
         }
         final_policy_overrides.update(submitted_policy_overrides or {})
+        final_ext_overrides: dict[str, object] = {}
+        if draft is not None and isinstance(draft.get("product_extension_overrides"), dict):
+            final_ext_overrides.update(dict(draft["product_extension_overrides"]))
+        if isinstance(submitted_product_extensions, Mapping):
+            final_ext_overrides.update(dict(submitted_product_extensions))
         explicit_override_naic = final_policy_overrides.get("naic_number")
         rejected_coverages, _total_unresolved_rejected, _indexed = _inspect_rejected_coverages(
             payload
@@ -2962,7 +3005,12 @@ class ExtractionJobService:
         source_review = system_review or self._system_review_for(summary, payload)
         preview = None
         try:
-            hydrated = resolve_review_edits(payload, final_policy_overrides, final_collections)
+            hydrated = resolve_review_edits(
+                payload,
+                final_policy_overrides,
+                final_collections,
+                product_extension_overrides=final_ext_overrides or None,
+            )
             # Show the vehicle the save will use, so errors land on the right row.
             assign_sole_vehicle(hydrated.get("coverages"), hydrated.get("vehicles"))
             preview = review_svc.preview(hydrated)
@@ -3013,7 +3061,11 @@ class ExtractionJobService:
                     else:
                         policy_field_errors.setdefault(path, item.message)
         except ApplicationValidationError as exc:
+            from core.application.extraction_review import apply_product_extension_overrides
+
             hydrated = apply_policy_overrides(payload, final_policy_overrides)
+            if final_ext_overrides:
+                hydrated = apply_product_extension_overrides(hydrated, final_ext_overrides)
             policy_field_errors = {
                 **(policy_field_errors or {}),
                 **{error.field: error.message for error in exc.field_errors},
@@ -3085,6 +3137,7 @@ class ExtractionJobService:
         *,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        product_extension_overrides: Mapping[str, object] | None = None,
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         """Rebuild review UI preserving submitted values (409/422 paths)."""
@@ -3100,6 +3153,7 @@ class ExtractionJobService:
             job_uuid,
             submitted_policy_overrides=form_policy,
             submitted_collections=collection_overrides,
+            submitted_product_extensions=product_extension_overrides,
             policy_field_errors=policy_field_errors,
         )
 

@@ -12,6 +12,7 @@ import dataclasses
 
 from policyextract.pipeline import cache_version
 from policyextract.products import product_profiles
+from policyextract.products.general_liability import routing as general_liability_hints
 from policyextract.products.legacy_stubs import routing as legacy_stub_hints
 from policyextract.products.personal_auto import routing_hints as personal_auto_hints
 from policyextract.registry import default_registry
@@ -41,6 +42,7 @@ def test_each_package_declares_only_its_own_policy_types():
         personal_auto_hints.PERSONAL_AUTO_YOUR_CAR_HINT,
     ):
         assert hint.policy_type == "personal_auto"
+    assert general_liability_hints.GENERAL_LIABILITY_HINT.policy_type == "general_liability"
     stub_hints = [
         value for value in vars(legacy_stub_hints).values() if isinstance(value, PolicyTextHint)
     ]
@@ -50,6 +52,7 @@ def test_each_package_declares_only_its_own_policy_types():
     assert set(product_profiles.POLICY_LINE_HINTS) == {
         personal_auto_hints.PERSONAL_AUTO_DECLARATION_HINT,
         personal_auto_hints.PERSONAL_AUTO_YOUR_CAR_HINT,
+        general_liability_hints.GENERAL_LIABILITY_HINT,
         *stub_hints,
     }
 

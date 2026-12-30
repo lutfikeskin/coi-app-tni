@@ -1188,6 +1188,17 @@ class PolicyQueryService:
             )
             if part
         )
+        raw_extras = policy.extraction_extras
+        product_extensions: dict[str, object] = {}
+        if raw_extras:
+            try:
+                parsed_extras = json.loads(raw_extras)
+                if isinstance(parsed_extras, dict) and isinstance(
+                    parsed_extras.get("product_extensions"), dict
+                ):
+                    product_extensions = dict(parsed_extras["product_extensions"])
+            except (TypeError, ValueError):
+                product_extensions = {}
         return PolicyDetail(
             id=int(policy.id),
             version=int(policy.version),
@@ -1208,6 +1219,7 @@ class PolicyQueryService:
             bitrix_responsible_agent_name=policy.bitrix_responsible_agent_name or None,
             bitrix_synced_at=policy.premium_synced_at,
             servicing_contact=servicing_contact_summary(policy.customer),
+            product_extensions=product_extensions,
             address=address,
             coverages=tuple(
                 CoverageSummary(

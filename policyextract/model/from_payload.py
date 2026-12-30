@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -33,6 +35,57 @@ from .content import (
     CanonicalVehicle,
 )
 
+_NAMESPACE_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_FIELD_TOKEN_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+def _has_extension_content(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, Mapping):
+        return any(_has_extension_content(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return len(value) > 0
+    return True
+
+
+def flatten_product_data_to_extensions(
+    product_data: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Flatten nested ``product_data`` into namespaced ``product_extensions`` keys.
+
+    Example: ``{"general_liability": {"coverage_trigger": "occurrence"}}`` ->
+    ``{"general_liability.coverage_trigger": "occurrence"}``.
+    """
+    if not isinstance(product_data, Mapping):
+        return {}
+    flattened: dict[str, Any] = {}
+    for raw_namespace, section in product_data.items():
+        if not isinstance(raw_namespace, str):
+            continue
+        namespace = raw_namespace.strip().lower()
+        if not _NAMESPACE_TOKEN_RE.fullmatch(namespace):
+            continue
+        if isinstance(section, Mapping):
+            for raw_field, value in section.items():
+                if not isinstance(raw_field, str):
+                    continue
+                field = raw_field.strip().lower()
+                if not _FIELD_TOKEN_RE.fullmatch(field):
+                    continue
+                if not _has_extension_content(value):
+                    continue
+                flattened[f"{namespace}.{field}"] = (
+                    value.strip() if isinstance(value, str) else copy.deepcopy(value)
+                )
+        elif _has_extension_content(section):
+            flattened[f"{namespace}.value"] = (
+                section.strip() if isinstance(section, str) else copy.deepcopy(section)
+            )
+    return flattened
+
 
 def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyContent:
     """Materialize full replacement content without inventing tenant/provenance."""
@@ -45,6 +98,14 @@ def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyC
             carrier_name=policy.get("carrier_name"),
             underwriter_name=policy.get("underwriter_name"),
         )
+    flattened_product_data = flatten_product_data_to_extensions(data.get("product_data"))
+    explicit_extensions = data.get("product_extensions")
+    if explicit_extensions is None:
+        merged_extensions: Any = flattened_product_data
+    elif isinstance(explicit_extensions, Mapping):
+        merged_extensions = {**flattened_product_data, **explicit_extensions}
+    else:
+        merged_extensions = explicit_extensions
     return _content_from_parts(
         policy=policy,
         vehicles=_records(data.get("vehicles"), name="vehicles"),
@@ -53,7 +114,7 @@ def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyC
         additional_interests=_records(
             data.get("additional_interests"), name="additional_interests"
         ),
-        product_extensions=data.get("product_extensions"),
+        product_extensions=merged_extensions,
         policy_number=policy.get("policy_number"),
     )
 

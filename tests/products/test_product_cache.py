@@ -25,6 +25,7 @@ from policyextract.ontology import vocabulary
 from policyextract.pipeline import cache_version
 from policyextract.pipeline.cache_version import PRODUCT_MODULE_KEY, product_module_identity
 from policyextract.products.commercial_auto import prompts as commercial_auto_prompts
+from policyextract.products.general_liability import prompts as general_liability_prompts
 from policyextract.products.personal_auto import prompts as personal_auto_prompts
 from policyextract.products.product_profiles import registered_product_types
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
@@ -51,10 +52,13 @@ from tests.products.test_isolation import _edit_manifest, _forbid_code, _stub_re
 _CASES_OF = {
     "personal_auto": ("personal_auto_dec", "hinted_personal_auto_dec"),
     "commercial_auto": ("commercial_auto_dec", "hinted_commercial_auto_dec"),
+    "general_liability": ("general_liability_dec", "hinted_general_liability_dec"),
 }
-OTHER_PRODUCT = {"personal_auto": "commercial_auto", "commercial_auto": "personal_auto"}
+OTHER_PRODUCTS: dict[str, tuple[str, ...]] = {
+    product: tuple(other for other in registered_product_types() if other != product)
+    for product in registered_product_types()
+}
 _LEGACY_STUBS = (
-    "general_liability",
     "bop",
     "commercial_package",
     "umbrella",
@@ -154,7 +158,11 @@ def _bump_version(monkeypatch, product: str) -> str:
 def test_each_registered_product_has_an_identity_with_its_version_file():
     from importlib.resources import files
 
-    expected_versions = {"commercial_auto": "1.1.0", "personal_auto": "1.0.0"}
+    expected_versions = {
+        "commercial_auto": "1.1.0",
+        "personal_auto": "1.0.0",
+        "general_liability": "1.0.0",
+    }
     assert set(registered_product_types()) == set(_CASES_OF)
     for product in registered_product_types():
         identity = product_module_identity(product)
@@ -175,25 +183,15 @@ def test_policy_types_without_a_product_module_have_no_identity(policy_type):
 
 @pytest.mark.parametrize("product", sorted(_CASES_OF))
 def test_a_product_digest_moves_with_its_own_module_only(monkeypatch, product):
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     before = {name: product_module_identity(name) for name in _CASES_OF}
-    if product == "personal_auto":
-        monkeypatch.setattr(
-            personal_auto_prompts,
-            "PERSONAL_AUTO_OUTPUT_KEYS",
-            personal_auto_prompts.PERSONAL_AUTO_OUTPUT_KEYS + ", probe",
-        )
-    else:
-        monkeypatch.setattr(
-            commercial_auto_prompts,
-            "COMMERCIAL_AUTO_SCOPE_EXTRAS",
-            commercial_auto_prompts.COMMERCIAL_AUTO_SCOPE_EXTRAS + "\nProbe line.",
-        )
+    _apply_prompt_edit(monkeypatch, product)
     cache_version._product_cache_digest.cache_clear()
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
     assert after[product]["version"] == before[product]["version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
 
 
 def _unlist_code(manifest, code: str):
@@ -204,11 +202,11 @@ def _unlist_code(manifest, code: str):
     )
 
 
-# Manifest edits on MI_PPI, a vocabulary code both products list, so the shared
-# vocabulary entry's ``policy_types`` names both products before the edit.
+# Manifest edits on MED_PAY, a vocabulary code every registered product lists, so
+# the shared vocabulary entry's ``policy_types`` names all three products before the edit.
 _SHARED_CODE_EDITS = {
-    "forbid": lambda manifest: _forbid_code(manifest, "MI_PPI"),
-    "unlist": lambda manifest: _unlist_code(manifest, "MI_PPI"),
+    "forbid": lambda manifest: _forbid_code(manifest, "MED_PAY"),
+    "unlist": lambda manifest: _unlist_code(manifest, "MED_PAY"),
 }
 
 
@@ -217,21 +215,20 @@ _SHARED_CODE_EDITS = {
 def test_a_manifest_edit_on_a_shared_code_moves_only_that_product_digest(
     monkeypatch, product, edit
 ):
-    other = OTHER_PRODUCT[product]
-    assert set(vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MI_PPI"]["policy_types"]) == {
-        product,
-        other,
-    }
+    others = OTHER_PRODUCTS[product]
+    before_policy_types = set(vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MED_PAY"]["policy_types"])
+    assert {product, *others} <= before_policy_types
     before = {name: product_module_identity(name) for name in _CASES_OF}
 
     _edit_manifest(monkeypatch, product, _SHARED_CODE_EDITS[edit])
     cache_version._product_cache_digest.cache_clear()
 
     # The edit reached the shared vocabulary entry and the edited product's digest.
-    assert vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MI_PPI"]["policy_types"] == (other,)
+    assert product not in vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MED_PAY"]["policy_types"]
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
 
 
 def test_a_product_digest_hashes_its_package_files_and_external_code():
@@ -255,7 +252,7 @@ def test_a_product_digest_hashes_its_package_files_and_external_code():
 @pytest.mark.parametrize("product", sorted(_CASES_OF))
 def test_editing_a_product_file_moves_only_that_product_digest(monkeypatch, tmp_path, product):
     """An edit to one of the product's hashed files, seen through a copy."""
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     before = {name: product_module_identity(name) for name in _CASES_OF}
     original = cache_version._product_hash_files
     (validators,) = [path for path in original(product) if path.name == "validators.py"]
@@ -274,7 +271,8 @@ def test_editing_a_product_file_moves_only_that_product_digest(monkeypatch, tmp_
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
     assert after[product]["version"] == before[product]["version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
 
 
 def _apply_prompt_edit(monkeypatch, product: str) -> None:
@@ -283,6 +281,12 @@ def _apply_prompt_edit(monkeypatch, product: str) -> None:
             personal_auto_prompts,
             "PERSONAL_AUTO_OUTPUT_KEYS",
             personal_auto_prompts.PERSONAL_AUTO_OUTPUT_KEYS + ", probe",
+        )
+    elif product == "general_liability":
+        monkeypatch.setattr(
+            general_liability_prompts,
+            "GENERAL_LIABILITY_OUTPUT_KEYS",
+            general_liability_prompts.GENERAL_LIABILITY_OUTPUT_KEYS + ", probe",
         )
     else:
         monkeypatch.setattr(
@@ -301,7 +305,7 @@ def test_a_product_prompt_edit_leaves_the_shared_cache_version(monkeypatch, prod
     invalidates only that product's entries. This replaces the Phase 2 pin
     ``test_a_product_prompt_edit_still_rotates_the_shared_cache_version``.
     """
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     before_shared = cache_version._compute_cache_version()
     assert before_shared == cache_version.CACHE_VERSION.removeprefix("v_auto_")
     before = {name: product_module_identity(name) for name in _CASES_OF}
@@ -309,7 +313,8 @@ def test_a_product_prompt_edit_leaves_the_shared_cache_version(monkeypatch, prod
     cache_version._product_cache_digest.cache_clear()
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
     assert cache_version._compute_cache_version() == before_shared
 
 
@@ -329,7 +334,7 @@ def test_a_product_edit_rotates_the_shared_version_only_with_the_shared_requests
     registry), in both directions.
     """
     product, apply_edit, _keys = ISOLATION_EDITS[edit]
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     before_shared = cache_version._compute_cache_version()
     before_stubs = _stub_request_values()
     before = {name: product_module_identity(name) for name in _CASES_OF}
@@ -341,7 +346,8 @@ def test_a_product_edit_rotates_the_shared_version_only_with_the_shared_requests
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
     assert after[product]["version"] == before[product]["version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
     stubs_moved = _stub_request_values() != before_stubs
     assert stubs_moved is (edit in _EDITS_THE_SHARED_REQUESTS_SEE)
     assert (cache_version._compute_cache_version() != before_shared) is stubs_moved
@@ -435,7 +441,12 @@ def _package_file_ids() -> list[tuple[str, str]]:
 
 # Routing hints decide which product module reads a document, so a product's
 # routing module stays in the shared identity as well as in its own digest.
-_SHARED_PACKAGE_FILES = frozenset({"products/commercial_auto/routing.py"})
+_SHARED_PACKAGE_FILES = frozenset(
+    {
+        "products/commercial_auto/routing.py",
+        "products/general_liability/routing.py",
+    }
+)
 
 
 @pytest.mark.parametrize(("product", "relative"), _package_file_ids())
@@ -450,7 +461,7 @@ def test_editing_any_product_file_moves_its_digest_and_not_the_other_product(
     """
     from pathlib import Path
 
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     target = cache_version._PACKAGE_ROOT / relative
     before_shared = cache_version._compute_cache_version()
     before = {name: product_module_identity(name) for name in _CASES_OF}
@@ -465,7 +476,8 @@ def test_editing_any_product_file_moves_its_digest_and_not_the_other_product(
 
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
-    assert after[other] == before[other]
+    for other in others:
+        assert after[other] == before[other]
     shared_moved = cache_version._compute_cache_version() != before_shared
     assert shared_moved is (relative in _SHARED_PACKAGE_FILES)
 
@@ -562,7 +574,8 @@ def test_a_version_bump_changes_only_that_product_identity(monkeypatch, product)
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["version"] == bumped != before[product]["version"]
     assert after[product]["cache_version"] != before[product]["cache_version"]
-    assert after[OTHER_PRODUCT[product]] == before[OTHER_PRODUCT[product]]
+    for other in OTHER_PRODUCTS[product]:
+        assert after[other] == before[other]
 
 
 # --- recorded with each result -----------------------------------------------------
@@ -589,15 +602,16 @@ def test_a_cached_result_is_served_while_its_product_module_is_current(mock_db_s
 def test_bumping_one_product_version_invalidates_only_its_cached_results(
     mock_db_session, replay_env, monkeypatch, product
 ):
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     for case_ids in _CASES_OF.values():
         for case_id in case_ids:
             _extract(mock_db_session, case_id)
 
     bumped = _bump_version(monkeypatch, product)
 
-    for case_id in _CASES_OF[other]:
-        assert _served_from_cache(mock_db_session, case_id), case_id
+    for other in others:
+        for case_id in _CASES_OF[other]:
+            assert _served_from_cache(mock_db_session, case_id), case_id
     for case_id in _CASES_OF[product]:
         assert not _served_from_cache(mock_db_session, case_id), case_id
         # Extracted again, the result records the new version and is cached again.
@@ -678,7 +692,7 @@ _SCOPED_CA_CLASSIFIED = {
         CA_DEC_LINES,
         ((ONE_SHOT, _edited(CA_DEC, _classified_as(policy_type))),),
     )
-    for policy_type in ("personal_auto", "general_liability")
+    for policy_type in ("personal_auto", "bop")
 }
 
 
@@ -720,7 +734,7 @@ def test_an_edit_to_the_product_that_produced_a_result_invalidates_it(
 def test_a_current_producer_alone_serves_a_result_no_product_module_reads():
     current = product_module_identity("commercial_auto")
     recorded = {PRODUCT_MODULE_KEY: {"produced_by": dict(current)}}
-    assert _validity(recorded, "general_liability") is True
+    assert _validity(recorded, "bop") is True
 
 
 def test_an_unscoped_result_records_no_producer_and_survives_another_product_edit(
@@ -738,10 +752,10 @@ def test_a_missing_or_stale_producer_identity_is_a_miss():
     assert _validity({PRODUCT_MODULE_KEY: {**reader, "produced_by": producer}}, "personal_auto")
     stale = {**producer, "cache_version": "v_0"}
     assert not _validity({PRODUCT_MODULE_KEY: {**reader, "produced_by": stale}}, "personal_auto")
-    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": stale}}, "general_liability")
-    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": "1.0.0"}}, "general_liability")
+    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": stale}}, "bop")
+    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": "1.0.0"}}, "bop")
     assert not _validity(
-        {PRODUCT_MODULE_KEY: {"produced_by": {**producer, "product": "bop"}}}, "general_liability"
+        {PRODUCT_MODULE_KEY: {"produced_by": {**producer, "product": "bop"}}}, "bop"
     )
     # A producer block alone is not a reader identity for a product module.
     assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": producer}}, "personal_auto")
@@ -771,7 +785,7 @@ def test_a_missing_or_other_identity_is_a_miss_for_a_product_module():
     assert _validity({PRODUCT_MODULE_KEY: {**current, "product": "bop"}}, "bop") is False
 
 
-@pytest.mark.parametrize("policy_type", ("general_liability", "bop", "unknown", None))
+@pytest.mark.parametrize("policy_type", ("bop", "umbrella", "unknown", None))
 def test_a_result_no_product_module_reads_needs_no_identity(policy_type):
     assert _validity({"classification": {"policy_type": policy_type}}, policy_type) is True
 

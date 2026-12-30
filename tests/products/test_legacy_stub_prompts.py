@@ -24,7 +24,8 @@ FROZEN_SCOPE_BLOCKS = {
     "personal_auto": _SCHEDULE,
     # ab6709f84123e815 before the PR #171 Commercial Auto prompt rules.
     "commercial_auto": "c315a789a7defdd7",
-    "general_liability": _LIABILITY,
+    # CA-12 Phase 1 promoted general_liability from legacy_stubs to an enabled product module.
+    "general_liability": "2a2e2658a49b3b0a",
     "bop": _LIABILITY,
     "commercial_package": _LIABILITY,
     "umbrella": "8c4a9a9eee241b79",

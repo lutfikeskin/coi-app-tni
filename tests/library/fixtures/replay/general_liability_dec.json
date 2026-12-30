@@ -1,0 +1,159 @@
+{
+  "classification": {
+    "document_type": "declarations_page",
+    "policy_type": "general_liability",
+    "confidence": "high",
+    "signals": ["commercial general liability declarations"]
+  },
+  "policy": {
+    "carrier_name": "Example Mutual Insurance Company",
+    "carrier_name_confidence": "high",
+    "underwriter_name": null,
+    "underwriter_name_confidence": "low",
+    "naic_number": "12345",
+    "policy_number": "CGL-0000001",
+    "policy_number_confidence": "high",
+    "effective_date": "2026-01-01",
+    "effective_date_confidence": "high",
+    "expiration_date": "2027-01-01",
+    "expiration_date_confidence": "high",
+    "account_type": "commercial",
+    "insured_name": "Example Builders LLC",
+    "insured_name_confidence": "high",
+    "insured_address": "200 Example Avenue",
+    "insured_city": "Springfield",
+    "insured_state_code": "IL",
+    "insured_zip": "62701",
+    "business_name": "Example Builders LLC",
+    "premium": "$1,850.00",
+    "premium_confidence": "high",
+    "financial_responsibility_name": null,
+    "state": "IL"
+  },
+  "coverages": [
+    {
+      "coverage_code": "GL_OCCURRENCE",
+      "display_name": "General Liability - Per Occurrence",
+      "family": "general_liability",
+      "limit_structure": "per_occurrence",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": 1000000,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    },
+    {
+      "coverage_code": "GL_AGGREGATE",
+      "display_name": "General Liability - Aggregate",
+      "family": "general_liability",
+      "limit_structure": "aggregate",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": 2000000
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    },
+    {
+      "coverage_code": "GL_PRODUCTS_COMP_OPS",
+      "display_name": "Products/Completed Operations Aggregate",
+      "family": "general_liability",
+      "limit_structure": "aggregate",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": 2000000
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    },
+    {
+      "coverage_code": "GL_PERSONAL_ADV_INJURY",
+      "display_name": "Personal & Advertising Injury",
+      "family": "general_liability",
+      "limit_structure": "per_occurrence",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": 1000000,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    },
+    {
+      "coverage_code": "GL_DAMAGE_RENTED_PREMISES",
+      "display_name": "Damage to Rented Premises",
+      "family": "general_liability",
+      "limit_structure": "per_occurrence",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": 100000,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    },
+    {
+      "coverage_code": "MED_PAY",
+      "display_name": "Medical Payments",
+      "family": "medical_payments",
+      "limit_structure": "split",
+      "limits": {
+        "per_person": 5000,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null
+    }
+  ],
+  "general_liability": {
+    "coverage_trigger": "occurrence",
+    "retroactive_date": null,
+    "aggregate_applies_per": "project",
+    "aggregate_applies_other_text": null,
+    "deductible_or_sir_type": "deductible",
+    "deductible_or_sir_amount": 1000,
+    "deductible_or_sir_basis": "per_occurrence",
+    "endorsements": {
+      "additional_insured_ongoing_ops": true,
+      "additional_insured_completed_ops": false,
+      "primary_and_noncontributory": true,
+      "waiver_of_subrogation": true,
+      "per_project_aggregate": true,
+      "per_location_aggregate": false,
+      "form_numbers": ["CG 20 10", "CG 20 01", "CG 24 04", "CG 25 03"]
+    },
+    "classifications": [
+      {
+        "class_code": "91580",
+        "description": "Contractors Executive Supervisors",
+        "premium_basis": "Payroll",
+        "exposure": "250000",
+        "location_number": "1"
+      }
+    ]
+  },
+  "additional_policies": null
+}

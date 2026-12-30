@@ -81,7 +81,7 @@ LEGACY_HOLDERS: dict[str, frozenset[str]] = {
 LEGACY_SCHEMA_FAMILY: dict[str, str] = {
     "personal_auto": "personal_auto",
     "commercial_auto": "commercial_auto",
-    "general_liability": "commercial_auto",
+    "general_liability": "general_liability",
     "bop": "commercial_auto",
     "commercial_package": "commercial_auto",
     "umbrella": "commercial_auto",
@@ -92,6 +92,7 @@ LEGACY_SCHEMA_FAMILY: dict[str, str] = {
 LEGACY_LINES_KINDS: dict[str, frozenset[str]] = {
     "personal_auto": frozenset({"personal"}),
     "commercial_auto": frozenset({"commercial"}),
+    "general_liability": frozenset({"commercial"}),
 }
 
 # Policy types beyond the classifier's: no manifest names them.

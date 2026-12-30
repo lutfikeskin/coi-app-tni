@@ -24,7 +24,9 @@ from policyextract.registry import default_registry
 # fingerprint (maintainer answer 3 of 2026-12-04), measured on Python 3.12 and 3.14.
 # 67359b84c12432e1 -> 9afdc9c7db474d76 when the library reached 1.0.0 (Milestone 9).
 # 9afdc9c7db474d76 -> a6c68b5659849efb when commercial_auto reached 1.1.0 (#194 required fields).
-FROZEN_FINGERPRINT = "a6c68b5659849efb"
+# a6c68b5659849efb -> 2dba441d993c4ebb when catalog reached 1.1.0 (+GL_PERSONAL_ADV_INJURY,
+# +GL_DAMAGE_RENTED_PREMISES) and general_liability was enabled at 1.0.0 (CA-12).
+FROZEN_FINGERPRINT = "2dba441d993c4ebb"
 
 
 def test_the_fingerprint_is_frozen() -> None:
@@ -34,8 +36,8 @@ def test_the_fingerprint_is_frozen() -> None:
 def test_the_versioned_parts_are_the_catalog_products_and_classifier_enums() -> None:
     assert contract.LIBRARY_VERSION == "1.0.0"
     assert contract._catalog_and_product_versions() == (
-        "1.0.0",
-        "commercial_auto=1.1.0,personal_auto=1.0.0",
+        "1.1.0",
+        "commercial_auto=1.1.0,general_liability=1.0.0,personal_auto=1.0.0",
         "personal_auto,commercial_auto,general_liability,bop,commercial_package,"
         "umbrella,motor_truck_cargo,unknown",
         # Sorted, not in the order the classifier is sent.
@@ -88,7 +90,7 @@ def test_a_product_version_bump_changes_the_fingerprint(monkeypatch) -> None:
 
 def test_enabling_another_product_changes_the_fingerprint(monkeypatch) -> None:
     versions = _enabled_versions()
-    versions["general_liability"] = "0.1.0"
+    versions["bop"] = "0.1.0"
     registry = _registry_with(versions)
     monkeypatch.setattr(policyextract.registry, "default_registry", lambda: registry)
     assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT

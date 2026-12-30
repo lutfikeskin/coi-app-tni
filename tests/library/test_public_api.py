@@ -316,7 +316,8 @@ def test_extract_returns_the_frozen_replay_payload_and_typed_fields(case_id) -> 
     assert extracted.usage.retries == 0
     assert extracted.usage.latency_ms >= 0
     assert extracted.contract == result.contract_identity()
-    assert extracted.product_data is None
+    expected_product_data = extracted.payload.get("product_data")
+    assert extracted.product_data == expected_product_data
 
     as_dict = extracted.to_dict()
     _assert_valid(as_dict)

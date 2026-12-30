@@ -311,6 +311,36 @@ class ProcessPoliciesReviewRejectedCoverageView:
 
 
 @dataclass(frozen=True)
+class ProcessPoliciesReviewGlClassificationView:
+    class_code: str
+    description: str
+    premium_basis: str
+    exposure: str
+    location_number: str
+
+
+@dataclass(frozen=True)
+class ProcessPoliciesReviewGlDetailsView:
+    coverage_trigger: str
+    retroactive_date: str
+    retroactive_date_input_type: str
+    aggregate_applies_per: str
+    aggregate_applies_other_text: str
+    deductible_or_sir_type: str
+    deductible_or_sir_amount: str
+    deductible_or_sir_basis: str
+    additional_insured_ongoing_ops: bool
+    additional_insured_completed_ops: bool
+    primary_and_noncontributory: bool
+    waiver_of_subrogation: bool
+    per_project_aggregate: bool
+    per_location_aggregate: bool
+    form_numbers: str
+    classifications: tuple[ProcessPoliciesReviewGlClassificationView, ...]
+    errors: dict[str, str]
+
+
+@dataclass(frozen=True)
 class ProcessPoliciesReviewView:
     job_uuid: str
     available: bool
@@ -385,6 +415,8 @@ class ProcessPoliciesReviewView:
     system_reason_codes: tuple[str, ...] = ()
     system_reason_labels: tuple[str, ...] = ()
     rejected_coverages: tuple[ProcessPoliciesReviewRejectedCoverageView, ...] = ()
+    gl_details: ProcessPoliciesReviewGlDetailsView | None = None
+    hide_empty_auto_schedules: bool = False
 
 
 def _fmt_dt(value) -> str:
@@ -954,6 +986,37 @@ def present_process_policies_review(
         )
         for field in review.editable_policy_fields
     )
+    gl_details_view = None
+    if review.gl_details is not None:
+        gl = review.gl_details
+        gl_details_view = ProcessPoliciesReviewGlDetailsView(
+            coverage_trigger=gl.coverage_trigger,
+            retroactive_date=gl.retroactive_date,
+            retroactive_date_input_type=gl.retroactive_date_input_type,
+            aggregate_applies_per=gl.aggregate_applies_per,
+            aggregate_applies_other_text=gl.aggregate_applies_other_text,
+            deductible_or_sir_type=gl.deductible_or_sir_type,
+            deductible_or_sir_amount=gl.deductible_or_sir_amount,
+            deductible_or_sir_basis=gl.deductible_or_sir_basis,
+            additional_insured_ongoing_ops=gl.additional_insured_ongoing_ops,
+            additional_insured_completed_ops=gl.additional_insured_completed_ops,
+            primary_and_noncontributory=gl.primary_and_noncontributory,
+            waiver_of_subrogation=gl.waiver_of_subrogation,
+            per_project_aggregate=gl.per_project_aggregate,
+            per_location_aggregate=gl.per_location_aggregate,
+            form_numbers=gl.form_numbers,
+            classifications=tuple(
+                ProcessPoliciesReviewGlClassificationView(
+                    class_code=row.class_code,
+                    description=row.description,
+                    premium_basis=row.premium_basis,
+                    exposure=row.exposure,
+                    location_number=row.location_number,
+                )
+                for row in gl.classifications
+            ),
+            errors=dict(gl.errors),
+        )
     return ProcessPoliciesReviewView(
         job_uuid=review.job_uuid,
         available=review.available,
@@ -1104,6 +1167,8 @@ def present_process_policies_review(
             for item in review.related_policies
         ),
         has_existing_policy=bool(duplicate.has_existing_policy) if duplicate else False,
+        gl_details=gl_details_view,
+        hide_empty_auto_schedules=bool(review.hide_empty_auto_schedules),
     )
 
 

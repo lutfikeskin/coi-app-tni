@@ -192,6 +192,7 @@ def test_the_three_fixtures_ship_as_package_resources() -> None:
     assert sorted(path.name for path in old_dir.glob("*.json")) == [
         "classification_commercial_auto_dec.json",
         "commercial_auto_vin_unresolved_verification.json",
+        "general_liability_dec.json",
     ]
 
 

@@ -17,7 +17,11 @@ logger = logging.getLogger("policyextract")
 # shared catalog (``policyextract.catalog``). Read by ``apply_alias_resolution``.
 COVERAGE_ALIAS_MAP: dict[str, str] = build_alias_map(default_registry())
 
-_SLASH_LIMIT_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)")
+_SLASH_LIMIT_RE = re.compile(
+    r"(?<![\d/])\$?\s*([0-9][0-9,]*(?:\.\d+)?\s*[kmb]?)\s*/\s*\$?\s*"
+    r"([0-9][0-9,]*(?:\.\d+)?\s*[kmb]?)(?![\d/])",
+    re.IGNORECASE,
+)
 
 
 def is_slash_limit_value(value: Any) -> bool:

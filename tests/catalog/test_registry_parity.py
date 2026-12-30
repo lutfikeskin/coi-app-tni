@@ -143,12 +143,18 @@ def _live_alias_map() -> dict[str, str]:
 
 
 def _schema_owner(policy_type: str) -> str:
+    from policyextract.products.general_liability.schema import GENERAL_LIABILITY_POLICY_SCHEMA
+
     schema = schemas.build_complete_policy_schema(policy_type)
     if schema is schemas.PERSONAL_AUTO_POLICY_SCHEMA:
         return "personal_auto"
+    if schema is GENERAL_LIABILITY_POLICY_SCHEMA:
+        return "general_liability"
     if schema is schemas.COMPLETE_POLICY_SCHEMA:
         return "commercial_auto"
-    raise AssertionError(f"{policy_type}: schema is neither the personal nor the commercial object")
+    raise AssertionError(
+        f"{policy_type}: schema is not a registered product full-policy schema object"
+    )
 
 
 def _per_policy_type(policy_type: str) -> dict:
@@ -219,18 +225,19 @@ def test_snapshot_records_its_source_and_policy_types(snapshot):
 
 
 def test_snapshot_holds_the_counted_legacy_data(snapshot):
-    # Counted on 46ea1b1c; a truncated or partial snapshot fails here.
+    # Refreshed in CA-12 (catalog 1.1.0: +GL_PERSONAL_ADV_INJURY, +GL_DAMAGE_RENTED_PREMISES;
+    # general_liability enabled at 1.0.0 with its own schema and 6 GL codes).
     coverage_registry = snapshot["coverage_registry"]
-    assert len(coverage_registry) == 32
+    assert len(coverage_registry) == 34
     assert len({entry["family"] for entry in coverage_registry.values()}) == 10
     assert list(snapshot["policy_type_constraints"]) == [
         "personal_auto",
         "commercial_auto",
         "general_liability",
     ]
-    assert len(snapshot["coverage_extraction_vocabulary"]) == 27
-    assert len(snapshot["alias_map"]) == 52
-    assert len(set(snapshot["alias_map"].values())) == 22
+    assert len(snapshot["coverage_extraction_vocabulary"]) == 29
+    assert len(snapshot["alias_map"]) == 59
+    assert len(set(snapshot["alias_map"].values())) == 24
     allowed_counts = {
         policy_type: sum(
             allowed
@@ -241,14 +248,14 @@ def test_snapshot_holds_the_counted_legacy_data(snapshot):
     }
     assert allowed_counts == {
         "personal_auto": 24,
-        "commercial_auto": 32,
-        "general_liability": 4,
-        "bop": 32,
-        "commercial_package": 32,
-        "umbrella": 32,
-        "motor_truck_cargo": 32,
-        "unknown": 32,
-        UNLISTED_POLICY_TYPE_PROBE: 32,
+        "commercial_auto": 34,
+        "general_liability": 6,
+        "bop": 34,
+        "commercial_package": 34,
+        "umbrella": 34,
+        "motor_truck_cargo": 34,
+        "unknown": 34,
+        UNLISTED_POLICY_TYPE_PROBE: 34,
     }
     vocabulary_counts = {
         policy_type: len(json.loads(views["vocabulary"]))
@@ -256,8 +263,8 @@ def test_snapshot_holds_the_counted_legacy_data(snapshot):
     }
     assert vocabulary_counts == {
         "personal_auto": 19,
-        "commercial_auto": 27,
-        "general_liability": 4,
+        "commercial_auto": 29,
+        "general_liability": 6,
         "bop": 10,
         "commercial_package": 10,
         "umbrella": 6,
@@ -439,7 +446,7 @@ def test_catalog_transcribes_every_legacy_code_once():
     modules = iter_families()
     codes = [definition.code for _, definitions in modules for definition in definitions]
     assert len(modules) == 8
-    assert len(codes) == len(set(codes)) == 32
+    assert len(codes) == len(set(codes)) == 34
     assert len({definition.family for _, ds in modules for definition in ds}) == 10
     assert len({definition.shape.name for _, ds in modules for definition in ds}) == 10
     product_registry = _fresh_registry()

@@ -333,4 +333,4 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
 
 
 def test_semantic_extraction_fingerprint_is_unchanged():
-    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
+    assert extraction_contract_fingerprint() == "2dba441d993c4ebb"

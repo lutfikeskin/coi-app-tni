@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime
+from typing import Any
 
 from core.application.dto.customers import ServicingContactSummary
 
@@ -298,6 +300,7 @@ class PolicyDetail:
     bitrix_responsible_agent_name: str | None = None
     bitrix_synced_at: datetime | None = None
     servicing_contact: ServicingContactSummary | None = None
+    product_extensions: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
