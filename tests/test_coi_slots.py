@@ -253,6 +253,34 @@ def test_conflicting_recorded_limits_exclude_entire_source(portfolio, slot, code
             _prepare(session, disputed, coverage=CoiCoverageFormInput(**{flags[slot]: True}))
 
 
+@pytest.mark.parametrize("slot", ["umbrella", "wc"])
+@pytest.mark.parametrize("standalone", [False, True])
+def test_no_recorded_limits_block_selection_and_issuance(portfolio, slot, standalone):
+    session = portfolio.session
+    policies = seed_lines(session, slots=(slot,) if standalone else ("auto", slot))
+    empty = policies[slot]
+    primary = policies.get("auto", empty)
+    empty.coverages = (
+        [] if standalone else [Coverage(coverage_code=empty.coverages[0].coverage_code)]
+    )
+    session.flush()
+
+    choices = source_options(CoiQueryService(session).portfolio, primary)
+    assert slot not in choices.options
+    assert slot not in choices.defaults(primary)
+    assert any(empty.policy_number in msg and "Missing" in msg for msg in choices.exclusions)
+    key = f"{primary.id}.{primary.version}.{empty.id}.{empty.version}"
+    with pytest.raises(ApplicationValidationError) as exc:
+        _prepare(session, primary, coverage=CoiCoverageFormInput(slot_sources={slot: key}))
+    assert exc.value.error_code == "coi.source_unavailable"
+
+    if standalone:
+        with pytest.raises(ApplicationValidationError, match="Missing .* limits"):
+            _prepare(session, primary)
+    else:
+        assert set(_prepare(session, primary).payload["line_sources"]) == {"auto"}
+
+
 def test_matching_and_missing_recorded_limits_still_render(portfolio, monkeypatch):
     session = portfolio.session
     umbrella, wc = seed_lines(session, slots=("umbrella", "wc")).values()

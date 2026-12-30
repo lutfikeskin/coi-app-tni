@@ -43,6 +43,7 @@ class SlotChoices:
     exclusions: tuple[str, ...]
     recorded_gl: bool = False
     primary_conflicts: frozenset[str] = frozenset()
+    primary_missing_limits: str = ""
 
     def defaults(self, primary, *, lienholder=False, siblings=True):
         selected = {}
@@ -184,7 +185,7 @@ def _recorded_limits(policy, data, specs):
         if values:
             limits[field] = format_limit_for_pdf(values.pop())
     data.update(limits)
-    return " / ".join(limits.values())
+    return " / ".join(filter(None, limits.values()))
 
 
 def customer_policies(portfolio, customer_id, tenant_id):
@@ -200,7 +201,7 @@ def customer_policies(portfolio, customer_id, tenant_id):
     lines = {}
     for policy in active:
         labels = _slot_labels(policy, COIService.build_generation_payload(policy))
-        lines[policy.id] = {slot for slot, label in labels if label is not None}
+        lines[policy.id] = {slot for slot, label in labels if label}
     ambiguous = {slot for slot in SLOT_ORDER if sum(slot in items for items in lines.values()) > 1}
     for slot in ("auto", *SLOT_ORDER):
         for p in active:
@@ -214,6 +215,7 @@ def source_options(portfolio, primary):
     options = {}
     exclusions = []
     primary_conflicts = set()
+    primary_missing_limits = ""
     recorded_gl = False
     conditions = []
     if getattr(primary, "customer_id", None):
@@ -271,13 +273,25 @@ def source_options(portfolio, primary):
                 if policy is primary:
                     primary_conflicts.add(slot)
                 continue
-            label = f"{title} · {limit}" if limit else title
+            if not limit:
+                reason = f"Missing {SLOT_LABELS[slot]} limits"
+                exclusions.append(f"{policy.policy_number} · {reason}")
+                if policy is primary:
+                    primary_missing_limits = reason
+                continue
+            label = f"{title} · {limit}"
             if status.future:
                 label += " · Future"
             options.setdefault(slot, []).append(
                 Source(key, label, policy, data, status.warning, status.active)
             )
-    return SlotChoices(options, tuple(exclusions), recorded_gl, frozenset(primary_conflicts))
+    return SlotChoices(
+        options,
+        tuple(exclusions),
+        recorded_gl=recorded_gl,
+        primary_conflicts=frozenset(primary_conflicts),
+        primary_missing_limits=primary_missing_limits,
+    )
 
 
 def selected_sources(portfolio, primary, keys):
@@ -329,6 +343,8 @@ def resolve_coverage(portfolio, primary, coverage, coi_type):
             raise ApplicationValidationError(
                 "Choose a recorded General Liability policy or correct its limits."
             )
+    if not sources and choices.primary_missing_limits:
+        raise ApplicationValidationError(choices.primary_missing_limits)
     if "physical_damage" in sources:
         coverage = replace(coverage, include_physical_damage=True)
     if "cargo" in sources and (coverage.include_physical_damage or lienholder):
