@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from core.canonical_policy import snapshot_from_policy_projection, SourceProvenance
-from core.database import PolicyMaster, PolicyTerm
-from core.application.policy_revisions import PolicyRevisionService
 from core.application.policy_revision_backfill import (
     BACKFILL_CHANGE_KIND,
     BACKFILL_SOURCE_SYSTEM,
 )
+from core.application.policy_revisions import PolicyRevisionService
+from core.canonical_policy import SourceProvenance, snapshot_from_policy_projection
+from core.database import PolicyMaster, PolicyTerm
 
 
-def seed_policy_master_term_and_baseline(session, policy, tenant_id: int = 1) -> None:
+def seed_policy_master_term_and_baseline(
+    session, policy, tenant_id: int = 1, *, product_extensions=None
+) -> None:
     """Create master/term for a bare policy and seed an M5 backfill baseline."""
     resolved_tenant = tenant_id
     master = PolicyMaster(
@@ -45,6 +47,7 @@ def seed_policy_master_term_and_baseline(session, policy, tenant_id: int = 1) ->
             source_kind="import",
             source_system=BACKFILL_SOURCE_SYSTEM,
         ),
+        product_extensions=product_extensions or {},
         vehicles=tuple(policy.vehicles),
         drivers=tuple(policy.drivers),
         coverages=tuple(policy.coverages),

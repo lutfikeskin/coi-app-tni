@@ -45,14 +45,14 @@ class SlotChoices:
     primary_conflicts: frozenset[str] = frozenset()
     primary_missing_limits: str = ""
 
-    def defaults(self, primary, *, lienholder=False, siblings=True):
+    def defaults(self, primary, *, lienholder=False):
         selected = {}
         for slot, sources in self.options.items():
             own = next((s for s in sources if s.policy.id == primary.id), None)
             active = [s for s in sources if s.active]
             if own:
                 selected[slot] = own
-            elif siblings and len(active) == 1:
+            elif len(active) == 1:
                 selected[slot] = active[0]
         # Physical damage needs an explicit vehicle selection. Cargo shares that row.
         selected.pop("cargo" if lienholder else "physical_damage", None)
@@ -319,7 +319,7 @@ def resolve_coverage(portfolio, primary, coverage, coi_type):
         coverage = CoiCoverageFormInput(slot_sources={k: s.key for k, s in sources.items()})
     else:
         sources = choices.resolve(coverage.source_keys)
-    # Legacy form and assistant calls express selection with booleans.
+    # Legacy forms express selection with booleans.
     for slot, enabled in (
         ("gl", coverage.has_general_liability),
         ("auto", coverage.has_auto_liability),

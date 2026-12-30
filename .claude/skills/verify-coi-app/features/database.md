@@ -9,7 +9,7 @@ Database is where a user browses and edits the agency's records. The Policies, C
 - `db-customers` lists customers.
 - `db-ledger-search` narrows the Policies ledger as the user types in `Search policies`.
 - `db-search` finds a policy through Reports, `Search results`.
-- `db-record` opens a policy record from the ledger.
+- `db-record` opens a policy record from the ledger. The COIs issued section lists deliveries from every contributing policy. Follow a policy number in Customer Detail’s Recent COIs to check the same combined certificate on a sibling policy (`tests/e2e/test_coi_slots.py`).
 - `db-edit` edits a section (policy details), saves it, and shows the saved value in the section and the hero.
 
 ## How to get to it (user POV)

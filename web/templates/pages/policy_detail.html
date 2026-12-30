@@ -34,6 +34,19 @@
         {% else %}
           {% include "fragments/policy_vehicles_read.html" %}
         {% endif %}
+        {% if certificate_count %}
+        <section id="policy-certificates" class="policy-section" aria-labelledby="policy-certificates-title">
+          <div class="policy-section-head">
+            <h2 id="policy-certificates-title">COIs issued</h2>
+            <span class="policy-section-count">{{ certificate_count }}</span>
+          </div>
+          <div class="policy-card">
+            {% include "fragments/certificate_history.html" %}
+            {% if coi_page > 1 %}<a class="back-link" href="?coi_page={{ coi_page - 1 }}#policy-certificates">Newer COIs</a>{% endif %}
+            {% if more_certificates %}<a class="back-link" href="?coi_page={{ coi_page + 1 }}#policy-certificates">Older COIs</a>{% endif %}
+          </div>
+        </section>
+        {% endif %}
       </div>
       <div class="policy-side">
         {% if cancellation %}{% include "fragments/policy_cancellation_card.html" %}{% endif %}

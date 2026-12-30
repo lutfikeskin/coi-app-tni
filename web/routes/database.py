@@ -41,6 +41,7 @@ from web.presenters.database import (
     AssignmentCandidateView,
     present_assignment_groups,
     present_assignment_ledger,
+    present_certificates,
     present_coverage_editor,
     present_customer_assignment,
     present_driver_editor,
@@ -889,6 +890,7 @@ def render_policy_detail_page(
     cancellation_form: dict | None = None,
     page_title: str | None = None,
     extra: dict | None = None,
+    coi_page: int = 1,
 ):
     """Full policy page; ``extra`` opens one section's editor or the delete review."""
     with request.app.state.runtime.unit_of_work() as uow:
@@ -899,6 +901,13 @@ def render_policy_detail_page(
                 "The requested policy no longer exists.",
                 error_code="policy.not_found",
             )
+        page_size = 20
+        certificates, count, _ = portfolio.query.certificate_history(
+            (policy_id,),
+            tenant_id=int(context.tenant_id or 1),
+            limit=page_size,
+            offset=(coi_page - 1) * page_size,
+        )
         cancellation = load_policy_cancellation_view(
             request, context, uow.session, detail, **(cancellation_form or {})
         )
@@ -908,6 +917,10 @@ def render_policy_detail_page(
         {
             "page_title": page_title or detail.policy_number,
             "detail": _present_detail(request, context, detail, back_href=back_href),
+            "certificates": present_certificates(certificates),
+            "certificate_count": count,
+            "coi_page": coi_page,
+            "more_certificates": coi_page * page_size < count,
             "page_notice": notice,
             "cancellation": cancellation,
             "csrf_token": request.state.web_session.csrf_token,
@@ -966,11 +979,14 @@ def policy_detail(
     request: Request,
     back: str = "/database/policies",
     saved: int = 0,
+    coi_page: int = 1,
     cancellation: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     notice = "Policy details updated." if saved else _CANCELLATION_NOTICES.get(cancellation)
-    return render_policy_detail_page(request, context, policy_id, back=back, notice=notice)
+    return render_policy_detail_page(
+        request, context, policy_id, back=back, notice=notice, coi_page=max(1, coi_page)
+    )
 
 
 @router.get("/database/policies/{policy_id}/history", response_class=HTMLResponse)

@@ -586,6 +586,59 @@ def _prepare_with(world, arguments):
     return service, session, proposed, seen
 
 
+@pytest.mark.parametrize("anchor", ["gl", "auto"])
+def test_assistant_combines_active_siblings_and_records_each_on_download(world, anchor):
+    from core.database import CoiIssuancePolicy, DocumentIssuance
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        policies = seed_lines(db, slots=("auto", "gl"))
+        ids = {slot: policy.id for slot, policy in policies.items()}
+        db.commit()
+    service, session, proposed, _ = _prepare_with(
+        world, {"policy_id": ids[anchor], "holder_name": HOLDER["name"]}
+    )
+    fields = {f["label"]: f["value"] for f in proposed[0]["summary"]["fields"]}
+    assert all(token in fields["Coverages"] for token in ("DEMO-GL", "DEMO-AUTO", "$500,000"))
+    result = asyncio.run(service.confirm_action(session["id"], proposed[0]["id"], "c" * 20))
+    assert result["action_status"] == "executed"
+    job_id = next(item["id"] for item in result["sources"] if item["kind"] == "coi_job")
+    with get_session(world.engine) as db:
+        comp = world.runtime.coi_composition(db, actor=world.context.actor)
+        pdf, _, _, artifact = comp.load_ready_artifact_bytes(job_id)
+        comp.record_download(
+            job_uuid=job_id, artifact_uuid=artifact, byte_count=len(pdf), content=pdf
+        )
+        db.commit()
+        assert db.query(DocumentIssuance).one().policy_id == ids[anchor]
+        assert {row.slot: row.policy_id for row in db.query(CoiIssuancePolicy)} == ids
+    for pid in ids.values():
+        history = _run_tool(world, "coi_issuance_history", {"policy_id": pid}).envelope["data"]
+        assert history["total"] == 1
+        assert "DEMO-GL" in history["issuances"][0]["policy_number"]
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_assistant_refuses_expired_or_ambiguous_composition(world, expired):
+    from datetime import timedelta
+
+    from core import business_time
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        policies = seed_lines(db, slots=("auto", "gl") if expired else ("auto", "gl", "gl2"))
+        auto = policies["auto"]
+        if expired:
+            auto.expiration_date = auto.policy_term.expiration_date = (
+                business_time.today() - timedelta(days=1)
+            )
+        pid = auto.id
+        db.commit()
+    _, _, proposed, seen = _prepare_with(world, {"policy_id": pid, "holder_name": HOLDER["name"]})
+    assert proposed == []
+    assert ("expired" if expired else "2 active GL policies") in seen[0]["message"]
+
+
 def test_selected_vehicles_are_the_only_ones_on_an_additional_insured_certificate(world):
     trailer_id = _second_vehicle(world)
     truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))
@@ -1066,6 +1119,61 @@ def _generated_job(world, arguments):
     generated = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "c" * 20))
     assert generated["action_status"] == "executed"
     return next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "custom"),
+    [(False, None), (True, None), (True, "Coverage applies to local deliveries only.")],
+    ids=["standard", "downloaded", "custom"],
+)
+def test_gl_anchored_reissue_uses_auto_sibling_for_vehicle_wording(world, downloaded, custom):
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    from core.database import Vehicle
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        truck = Vehicle(year=2020, make="Freightliner", vin=TRUCK_VIN)
+        trailer = Vehicle(year=2019, make="Utility", vin=TRAILER_VIN)
+        policies = seed_lines(db, slots=("gl", "auto"), auto_vehicles=[truck, trailer])
+        db.commit()
+        gl_id, auto_id, truck_id = policies["gl"].id, policies["auto"].id, truck.id
+
+    args = {"policy_id": gl_id, "holder_name": HOLDER["name"]}
+    previous = _generated_job(world, {**args, "vehicle_ids": [truck_id], "description": custom})
+    with get_session(world.engine) as db:
+        if downloaded:
+            comp = world.runtime.coi_composition(db, actor=world.context.actor)
+            pdf, _, _, artifact = comp.load_ready_artifact_bytes(previous)
+            comp.record_download(
+                job_uuid=previous, artifact_uuid=artifact, byte_count=len(pdf), content=pdf
+            )
+            db.commit()
+        trailer_id = db.query(Vehicle).filter_by(policy_id=auto_id, vin=TRAILER_VIN).one().id
+
+    service, session, cards, seen = _one_call(
+        world, "coi_prepare", {**args, "from_job_uuid": previous, "vehicle_ids": [trailer_id]}
+    )
+    fields = {f["label"]: f["value"] for f in cards[0]["summary"]["fields"]}
+    assert "Utility" in fields["Vehicles"] and "Freightliner" not in fields["Vehicles"]
+    result = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "r" * 20))
+    assert result["action_status"] == "executed"
+    job_id = next(s["id"] for s in result["sources"] if s["kind"] == "coi_job")
+    with get_session(world.engine) as db:
+        comp = world.runtime.coi_composition(db, actor=world.context.actor)
+        pdf, *_ = comp.load_ready_artifact_bytes(job_id)
+    text = " ".join(PdfReader(BytesIO(pdf)).pages[0].extract_text().split())
+    assert "DEMO-GL" in text and "DEMO-AUTO" in text
+    assert TRUCK_VIN not in text and TRUCK_VIN not in fields["Description"]
+    wording = seen[0]["data"]["copied_from_job"]["wording"]
+    if custom:
+        assert wording == "copied custom"
+        assert fields["Description"] == custom and custom in text
+    else:
+        assert wording == "standard"
+        assert TRAILER_VIN in fields["Description"] and TRAILER_VIN in text
 
 
 def test_job_list_finds_earlier_certificates_and_reissue_copies_type_vehicles_and_wording(world):

@@ -30,7 +30,7 @@ from core.application.agent.features import bitrix as bitrix_crm
 from core.application.agent.logs import log_failure
 from core.application.agent.registry import FeatureRegistry
 from core.application.authorization import Capability
-from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
+from core.application.document_issuances import issuance_history
 from core.application.errors import ApplicationError, ForbiddenError
 from core.application.policy_query import PolicyQueryService
 from integrations.bigquery import BigQueryError
@@ -870,10 +870,8 @@ def _build_summary(
     if "certs" in needs:
         lo_u, hi_u = bt.start_of_day_utc(first), bt.start_of_day_utc(last + timedelta(days=1))
         certs = (
-            call.session.query(Doc)
+            issuance_history(call.session, tenant_id=int(call.context.tenant_id))
             .filter(
-                Doc.tenant_id == int(call.context.tenant_id),
-                Doc.document_kind == DOCUMENT_KIND_CERTIFICATE,
                 Doc.issued_at >= lo_u,
                 Doc.issued_at < hi_u,
             )

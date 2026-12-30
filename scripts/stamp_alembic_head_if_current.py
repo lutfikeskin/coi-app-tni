@@ -42,6 +42,8 @@ ENTERPRISE_TABLES = (
     "job_outbox",
     "artifacts",
     "document_issuances",
+    "coi_issuance_policies",
+    "document_fingerprint_policies",
     "coi_holders",
     "external_references",
     "party_contact_points",

@@ -65,19 +65,7 @@
           </div>
           <div class="policy-card">
             {% if customer.recent_certificates %}
-            <div class="policy-table-scroll"><table class="policy-detail-table">
-              <thead><tr><th scope="col">Issued</th><th scope="col">Holder</th><th scope="col">Policy</th><th scope="col">Delivery</th></tr></thead>
-              <tbody>
-                {% for certificate in customer.recent_certificates %}
-                <tr>
-                  <td class="is-num is-muted">{{ certificate.issued_label }}</td>
-                  <td><strong>{{ certificate.holder }}</strong></td>
-                  <td>{% if certificate.policy_href %}<a class="customer-policy-link is-mono" href="{{ certificate.policy_href }}">{{ certificate.policy_number }}</a>{% else %}{{ sections.value(certificate.policy_number) }}{% endif %}</td>
-                  <td class="is-muted">{{ certificate.delivery_label }}{% if certificate.actor %} · {{ certificate.actor }}{% endif %}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table></div>
+            {% with certificates=customer.recent_certificates %}{% include "fragments/certificate_history.html" %}{% endwith %}
             {% else %}
             <p class="policy-card-empty">No certificates have been issued on these policies yet.</p>
             {% endif %}

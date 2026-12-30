@@ -1,6 +1,9 @@
 """Customer-first multi-policy certificates in a real browser and database."""
 
 from datetime import timedelta
+from io import BytesIO
+from urllib.parse import parse_qs, urlparse
+from zipfile import ZipFile
 
 import pytest
 from playwright.sync_api import expect
@@ -32,6 +35,7 @@ def test_combined_certificate(admin_page, base_url, e2e_env, tmp_path):
         expired_id = expired.id
         cid = policies["auto"].customer_id
         pid = policies["auto"].id
+        gl_id = policies["gl"].id
         initial_version = policies["auto"].version
         auto_only = seed_lines(uow.session, prefix="SOLO", slots=("auto",))["auto"].id
         uow.session.add(
@@ -136,16 +140,86 @@ def test_combined_certificate(admin_page, base_url, e2e_env, tmp_path):
     assert repeated.value.url == download.value.url
     assert repeated.value.path().read_bytes() == (tmp_path / "certificate.pdf").read_bytes()
     capture("04-delivered")
+
+    page.goto(f"{base_url}/database/customers/{cid}")
+    history = page.locator("#customer-certificates")
+    expect(history.locator("tbody tr")).to_have_count(2)
+    expect(history).to_contain_text("Combined COI")
+    history.get_by_role("link", name="DEMO-GL", exact=True).first.click()
+    expect(page).to_have_url(f"{base_url}/database/policies/{gl_id}")
+    history = page.locator("#policy-certificates")
+    expect(history.locator("tbody tr")).to_have_count(2)
+    expect(history).to_contain_text(holder)
+    expect(history).to_contain_text("DEMO-AUTO")
+    expect(history).to_contain_text("DEMO-CARGO")
+    history.scroll_into_view_if_needed()
+    capture("05-gl-history")
+
+    page.get_by_role("link", name="Verify Document").click()
+    page.locator("#verify-file").set_input_files(tmp_path / "certificate.pdf")
+    page.get_by_role("button", name="Check document").click()
+    result = page.locator("#verify-result")
+    expect(result).to_contain_text("Genuine — unchanged")
+    for number in ("DEMO-AUTO", "DEMO-GL", "DEMO-CARGO"):
+        expect(result).to_contain_text(number)
+    result.get_by_text("Limits and endorsements").first.click()
+    expect(result).to_contain_text("$500,000")
+    page.locator("#verify-issued-heading").scroll_into_view_if_needed()
+    capture("06-verified")
+    page.get_by_text("Find generated documents by policy number").click()
+    page.locator("#verify-policy-number").fill("demo gl")
+    page.get_by_role("button", name="Find documents").click()
+    matches = page.locator("#document-matches")
+    matches.locator("summary").first.click()
+    expect(matches).to_contain_text("DEMO-CARGO")
+    expect(matches).to_contain_text(holder)
+    capture("07-lookup")
+
+    page.goto(f"{base_url}/coi/create?policy_id={pid}")
+    page.get_by_role("link", name="Bulk", exact=True).click()
+    expect(page.get_by_role("link", name="Bulk", exact=True)).to_have_attribute(
+        "aria-current", "page"
+    )
+    for name in (holder, "Baseline Holder Co"):
+        query = page.locator("#coi-holder-query")
+        query.click()
+        with page.expect_response(
+            lambda r, name=name: (
+                "/coi/create/holder-search" in r.url
+                and parse_qs(urlparse(r.url).query).get("query") == [name]
+            )
+        ):
+            query.fill(name)
+        with page.expect_response(lambda r: r.url.endswith("/coi/create/preview")) as pending:
+            page.locator("#coi-holder-options .coi-combobox-option", has_text=name).click()
+        assert pending.value.ok
+    expect(page.locator("#gl_source option:checked")).to_contain_text("DEMO-GL")
+    expect(page.locator("[name=preview_fingerprint]")).to_have_count(1)
+    capture("08-bulk")
+    with page.expect_download() as batch:
+        page.get_by_role("button", name="Generate ZIP").click()
+    with ZipFile(batch.value.path()) as archive:
+        assert len(archive.namelist()) == 2
+        for name, member in zip((holder, "Baseline Holder Co"), archive.namelist(), strict=True):
+            text = " ".join(
+                PdfReader(BytesIO(archive.read(member))).pages[0].extract_text().split()
+            )
+            assert all(token in text for token in (name, "DEMO-AUTO", "DEMO-GL", "DEMO-CARGO"))
+    page.goto(f"{base_url}/database/policies/{gl_id}")
+    expect(history.locator("tbody tr")).to_have_count(4)
+    expect(history).to_contain_text("ZIP download")
+    history.scroll_into_view_if_needed()
+    capture("09-bulk-history")
     page.goto(f"{base_url}/coi/create?policy_id={expired_id}")
     expect(page.get_by_role("alert").filter(has_text="Policy expired on")).to_be_visible()
     expect(page.locator("#create-coi-generate-form")).to_have_count(0)
-    capture("05-expired")
+    capture("10-expired")
     page.goto(f"{base_url}/coi/create?policy_id={auto_only}")
     gl = page.locator("input[name=has_general_liability]")
     expect(gl).to_be_visible()
     expect(gl).not_to_be_checked()
     expect(page.locator("input[name=has_auto_liability]")).to_be_checked()
     gl.scroll_into_view_if_needed()
-    capture("06-auto-only")
+    capture("11-auto-only")
     assert not console_errors and not page_errors, (console_errors, page_errors)
     engine.dispose()

@@ -1,0 +1,18 @@
+<div class="policy-table-scroll"><table class="policy-detail-table">
+  <thead><tr><th scope="col">Issued</th><th scope="col">Holder</th><th scope="col">Policy</th><th scope="col">Delivery</th></tr></thead>
+  <tbody>
+    {% for certificate in certificates %}
+    <tr>
+      <td class="is-num is-muted">{{ certificate.issued_label }}</td>
+      <td><strong>{{ certificate.holder }}</strong></td>
+      <td>
+        {% if certificate.policies | length > 1 %}<strong>Combined COI</strong><br>{% endif %}
+        {% for number, href in certificate.policies %}
+        {% if href %}<a class="customer-policy-link is-mono" href="{{ href }}">{{ number }}</a>{% else %}{{ number }}{% endif %}{% if not loop.last %} · {% endif %}
+        {% else %}—{% endfor %}
+      </td>
+      <td class="is-muted">{{ certificate.delivery_label }}{% if certificate.actor %} · {{ certificate.actor }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>

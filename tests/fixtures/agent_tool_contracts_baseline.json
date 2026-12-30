@@ -442,7 +442,7 @@
       "coi.compose",
       "policy.read"
     ],
-    "description": "Validate one COI for a policy and a library holder and show the person a confirmation card. Coverages come from the policy, as on the Create COI page. Does not create the PDF.",
+    "description": "Validate one COI for a policy and a library holder and show the person a confirmation card. Includes eligible, unambiguous sibling coverages as on Create COI. Does not create the PDF.",
     "effect": "prepare",
     "input_schema": {
       "additionalProperties": false,

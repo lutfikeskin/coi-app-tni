@@ -8,7 +8,9 @@ from core.database import Coverage, Customer, Policy
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
-def seed_lines(session, *, prefix="DEMO", slots=("auto", "gl", "cargo"), customer=None):
+def seed_lines(
+    session, *, prefix="DEMO", slots=("auto", "gl", "cargo"), customer=None, auto_vehicles=()
+):
     if customer is None:
         customer = Customer(full_name=f"{prefix} Freight LLC")
         session.add(customer)
@@ -77,9 +79,17 @@ def seed_lines(session, *, prefix="DEMO", slots=("auto", "gl", "cargo"), custome
                 }
             )
         policy.coverages = [Coverage(coverage_code=code, **limits) for code, limits in codes]
+        if slot == "auto":
+            policy.vehicles.extend(auto_vehicles)
         session.add(policy)
         session.flush()
-        seed_policy_master_term_and_baseline(session, policy)
+        seed_policy_master_term_and_baseline(
+            session,
+            policy,
+            product_extensions=json.loads(policy.extraction_extras or "{}").get(
+                "product_extensions"
+            ),
+        )
         policies[slot] = policy
     session.flush()
     return policies

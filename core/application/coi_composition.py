@@ -8,7 +8,7 @@ import json
 import logging
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ from core.application.coi_own_name import (
 from core.application.coi_physical_damage import resolve_lienholder_input
 from core.application.coi_query import normalize_holder_names
 from core.application.coi_slots import evaluate_policy_coi_eligibility
+from core.application.coi_snapshots import PrintedPolicy, interest_roles, printed_policies
 from core.application.coi_sources import (
     apply_sources,
     preparation_changed,
@@ -74,7 +75,7 @@ from core.application.policy_service_support import policy_contact_email
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.collection_compare import coverage_compare_sig, driver_compare_sig, vehicle_compare_sig
-from core.database import Artifact, Job
+from core.database import Artifact, DocumentFingerprintRecord, Job
 from core.telemetry import TelemetryService
 from modules.coi import COIGenerator
 from modules.coi.holders import DEFAULT_HOLDERS_PATH, load_coi_holders
@@ -120,6 +121,8 @@ class CoiPreparation:
     holder: dict
     coi_type: str
     selected_vehicles: tuple
+    coverage: CoiCoverageFormInput
+    vehicle_source: Any
 
 
 @dataclass(frozen=True)
@@ -261,6 +264,8 @@ class CoiCompositionService:
             holder=holder,
             coi_type=cleaned_type,
             selected_vehicles=tuple(selected_vehicles),
+            coverage=coverage_input,
+            vehicle_source=vehicle_source,
         )
 
     def generate_single(
@@ -293,25 +298,23 @@ class CoiCompositionService:
             "holder_overrides": holder_overrides,
             "holder_source": holder_source,
         }
-        download_input = None
-        if download and expected_fingerprint:
-            download_input = coi_generate_request_fingerprint(
-                {**inputs, "coverage": asdict(coverage) if coverage else None}
+        delivery_input = None
+        if download:
+            delivery_input = coi_generate_request_fingerprint(
+                {
+                    **inputs,
+                    "description": _clean_description(description),
+                    "coverage": asdict(coverage) if coverage else None,
+                    "preview": expected_fingerprint,
+                }
             )
-            replay = self._completed_download(key, expected_fingerprint, download_input)
+            replay = self._completed_delivery(key, COI_GENERATE_PDF_JOB_TYPE, delivery_input)
             if replay:
                 return replay
-        try:
-            preparation = self.prepare_single(**inputs)
-        except ApplicationValidationError as exc:
-            if exc.error_code == "coi.source_unavailable":
-                raise preparation_changed() from exc
-            raise
+        preparation = self._prepare_for_generation(expected_fingerprint, **inputs)
         validation = preparation.validation
         if validation.errors:
             return CoiGenerateOutcome(validation=validation)
-        if expected_fingerprint is not None and preparation.fingerprint != expected_fingerprint:
-            raise preparation_changed()
         return self._create_and_run_job(
             job_type=COI_GENERATE_PDF_JOB_TYPE,
             request_json=preparation.request_json,
@@ -326,29 +329,39 @@ class CoiCompositionService:
                 desc_font_size=int(desc_font_size),
                 warnings=validation.warnings,
                 selected_vehicle_count=len(preparation.selected_vehicles),
-                download_input=download_input,
+                delivery_input=delivery_input,
             ),
         )
 
-    def _completed_download(self, key, preview, download_input):
+    def _prepare_for_generation(self, expected_fingerprint, **inputs):
+        try:
+            preparation = self.prepare_single(**inputs)
+        except ApplicationValidationError as exc:
+            if exc.error_code == "coi.source_unavailable":
+                raise preparation_changed() from exc
+            raise
+        if expected_fingerprint is not None and preparation.fingerprint != expected_fingerprint:
+            raise preparation_changed()
+        return preparation
+
+    def _completed_delivery(self, key, job_type, delivery_input):
         # A native download leaves the old preview and versioned source keys in the form.
         job = (
             self.session.query(Job)
             .filter_by(
                 actor_user_id=self.actor.user_id if self.actor else None,
                 idempotency_key=key,
-                request_fingerprint=preview,
-                job_type=COI_GENERATE_PDF_JOB_TYPE,
+                job_type=job_type,
                 status=JobStatus.SUCCEEDED.value,
             )
             .one_or_none()
         )
-        if job is None or not job.result_summary_json.get("download_state"):
+        if job is None or not job.result_summary_json.get("delivery_state"):
             return None
         summary = job.result_summary_json
         if (
-            download_input != summary["download_input"]
-            or self._download_state(job) != summary["download_state"]
+            delivery_input != summary["delivery_input"]
+            or self._delivery_state(job) != summary["delivery_state"]
         ):
             raise preparation_changed()
         detail = self._job_to_read(job)
@@ -358,25 +371,24 @@ class CoiCompositionService:
             validation=CoiValidationResult(warnings=detail.warnings), job=detail
         )
 
-    def _download_state(self, job):
-        """Only this delivery's interest addition may advance the primary version."""
+    def _delivery_state(self, job):
+        """Bind reuse to every policy version and its actual certificate facts."""
         request = job.request_json
         primary = self.portfolio.get_policy_by_id(request["policy_id"])
         if (
             primary is None
-            or primary.version != job.result_summary_json["policy_version"] + 1
             or evaluate_policy_coi_eligibility(primary, business_time.today()).reason
         ):
             return None
         choices = source_options(self.portfolio, primary)
         policies = {primary.id: primary}
-        for slot, (policy_id, version) in request["slot_versions"].items():
+        for slot, (policy_id, _) in request["slot_versions"].items():
             if policy_id == primary.id:
                 continue
             source = next(
                 (s for s in choices.options.get(slot, ()) if s.policy.id == policy_id), None
             )
-            if source is None or source.policy.version != version:
+            if source is None:
                 return None
             policies[policy_id] = source.policy
 
@@ -384,6 +396,7 @@ class CoiCompositionService:
         return coi_generate_request_fingerprint(
             {
                 str(policy.id): {
+                    "version": policy.version,
                     "policy": self.workflow.build_generation_payload(policy),
                     "vehicles": sorted(map(vehicle_compare_sig, policy.vehicles)),
                     "drivers": sorted(map(driver_compare_sig, policy.drivers)),
@@ -405,6 +418,7 @@ class CoiCompositionService:
         description: str | None = None,
         vehicle_ids: list[int] | tuple[int, ...] | None = None,
         insured_overrides: dict | None = None,
+        expected_fingerprint: str | None = None,
     ) -> CoiGenerateOutcome:
         key = self._require_idempotency_key(idempotency_key)
         cleaned_type = self._clean_coi_type(coi_type)
@@ -425,60 +439,50 @@ class CoiCompositionService:
                 ),
             )
 
-        policy = self.portfolio.get_policy_by_id(int(policy_id))
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-
-        resolved: list[dict] = []
-        unknown: list[str] = []
-        for name in names:
-            holder = self._resolve_holder(name, policy_id=int(policy.id))
-            if holder is None:
-                unknown.append(name)
-            else:
-                resolved.append(holder)
-        if unknown:
-            raise ApplicationValidationError(
-                "One or more holders are not in the library.",
-                field_errors=(
-                    FieldError(
-                        "holder",
-                        "Choose holders from the library: " + ", ".join(unknown),
-                    ),
-                ),
-            )
-
-        coverage_input, sources = resolve_coverage(
-            self.portfolio, policy, coverage or CoiCoverageFormInput(), cleaned_type
+        delivery_input = coi_generate_request_fingerprint(
+            {
+                "policy_id": policy_id,
+                "holder_names": names,
+                "coi_type": cleaned_type,
+                "desc_font_size": desc_font_size,
+                "coverage": asdict(coverage) if coverage else None,
+                "description": _clean_description(description),
+                "vehicle_ids": vehicle_ids,
+                "insured_overrides": insured_overrides,
+                "preview": expected_fingerprint,
+            }
         )
-        vehicle_source = vehicle_policy(policy, sources)
-        selected_vehicles = self._resolve_policy_vehicles(vehicle_source, vehicle_ids)
-        if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
-            coverage_input = resolve_lienholder_input(
-                vehicle_source, selected_vehicles, coverage_input
-            )
-        base_payload, _ = self._compose_payload_and_holder(
-            policy=policy,
-            sources=sources,
-            holder=dict(resolved[0]),
+        replay = self._completed_delivery(key, COI_GENERATE_BULK_ZIP_JOB_TYPE, delivery_input)
+        if replay:
+            return replay
+        prepared = self._prepare_for_generation(
+            expected_fingerprint,
+            policy_id=policy_id,
+            holder_name=names[0],
             coi_type=cleaned_type,
-            coverage=coverage_input,
+            desc_font_size=desc_font_size,
+            coverage=coverage,
             description=description,
-            selected_vehicles=selected_vehicles,
+            vehicle_ids=vehicle_ids,
             insured_overrides=insured_overrides,
         )
+        policy, base_payload = prepared.policy, prepared.payload
+        selected_vehicles = list(prepared.selected_vehicles)
+        resolved = [prepared.holder]
+        for name in names[1:]:
+            resolved.append(self._selected_holder(policy, name, own_name=False))
 
         blocking_errors: list[str] = []
         warnings: list[str] = []
         eligible_holders: list[dict] = []
         for holder in resolved:
             holder_with_desc = self._holder_with_description(
-                policy=vehicle_source,
+                policy=prepared.vehicle_source,
                 holder=holder,
                 coi_type=cleaned_type,
                 description=description,
                 selected_vehicles=selected_vehicles,
-                coverage=coverage_input,
+                coverage=prepared.coverage,
             )
             holder_label = str(holder_with_desc.get("name") or "")
             errors, holder_warnings = self.workflow.validate_generation(
@@ -505,20 +509,15 @@ class CoiCompositionService:
             warnings=tuple(list(warnings) + blocking_errors),
         )
 
-        request_json: dict[str, object] = {
-            "policy_id": int(policy.id),
-            "customer_email": policy_contact_email(policy),
-            "holder_names": [str(h.get("name") or "") for h in eligible_holders],
-            "holders": [self._holder_snapshot(h) for h in eligible_holders],
-            "coi_type": cleaned_type,
-            "desc_font_size": int(desc_font_size),
-            "mode": "bulk",
-            "description": _clean_description(description),
-            "vehicle_ids": [int(v.id) for v in selected_vehicles],
-            **coverage_fingerprint_fields(
-                coverage_input, coi_type=cleaned_type, resolved_payload=base_payload
-            ),
-        }
+        request_json = dict(prepared.request_json)
+        request_json.pop("holder")
+        request_json.pop("holder_name")
+        request_json.update(
+            mode="bulk",
+            holder_names=[str(h.get("name") or "") for h in eligible_holders],
+            holders=[self._holder_snapshot(h) for h in eligible_holders],
+            description=_clean_description(description),
+        )
         return self._create_and_run_job(
             job_type=COI_GENERATE_BULK_ZIP_JOB_TYPE,
             request_json=request_json,
@@ -529,6 +528,7 @@ class CoiCompositionService:
                 policy=policy,
                 payload=base_payload,
                 holders=eligible_holders,
+                delivery_input=delivery_input,
                 coi_type=cleaned_type,
                 desc_font_size=int(desc_font_size),
                 warnings=validation.warnings,
@@ -1020,19 +1020,12 @@ class CoiCompositionService:
             if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
             else "single_pdf"
         )
-        results = self.record_generated_interests_for_job(
+        self.record_generated_interests_for_job(
             job_uuid,
             delivered_sha256=self.delivered_hashes(job_uuid, content) if content else None,
             correlation_id=correlation_id,
             delivery_channel=delivery_channel,
         )
-        if delivery_channel == "single_pdf" and any(result.created for result in results):
-            job = self._visible_coi_job(job_uuid)
-            if job and job.result_summary_json.get("download_input"):
-                job.result_summary_json = {
-                    **job.result_summary_json,
-                    "download_state": self._download_state(job),
-                }
         self.delivery.record_coi_audit(
             "coi.downloaded",
             "success",
@@ -1067,43 +1060,71 @@ class CoiCompositionService:
             job_uuid,
             holder_names=holder_names,
         )
-        hashes = {name: sha for name, sha in (delivered_sha256 or {}).items() if sha}
+        if not interests:
+            return []
+        job = self._visible_coi_job(job_uuid)
+        summary = job.result_summary_json
+        tenant_id = self.portfolio.query.get_policy_tenant_id(interests[0].policy_id)
+        # Every holder in a batch shares the first successful PDF's frozen rows.
+        lines = ()
+        if fingerprint_id := summary.get("fingerprint_id"):
+            fingerprint = (
+                self.session.query(DocumentFingerprintRecord)
+                .filter_by(
+                    id=fingerprint_id,
+                    tenant_id=tenant_id,
+                    document_kind=DOCUMENT_KIND_CERTIFICATE,
+                )
+                .one()
+            )
+            lines = tuple(PrintedPolicy.from_record(row) for row in fingerprint.coi_policies)
+        roles = (
+            interest_roles(lines, interests[0].interest_type)
+            if lines
+            else {interests[0].policy_id: interests[0].interest_type}
+        )
+        hashes = delivered_sha256 or summary.get("pdf_hashes") or {}
+        track = (
+            summary.get("delivery_state") and self._delivery_state(job) == summary["delivery_state"]
+        )
         results: list[COIInterestRecordResult] = []
         for interest in interests:
-            if interest.own_name:
-                # The insured is not an interest on its own policy; keep the issuance only.
-                self.workflow.record_certificate_issuance(
-                    interest,
-                    interest_id=None,
-                    delivery_channel=delivery_channel,
-                    correlation_id=correlation_id,
-                    content_sha256=hashes.get(interest.holder_name, hashes.get("")),
-                )
-                continue
-            result = self.workflow.record_generated_interest(
-                interest,
-                correlation_id=correlation_id,
-            )
+            anchor_interest_id = None
+            if not interest.own_name:
+                for pid, role in roles.items():
+                    result = self.workflow.record_generated_interest(
+                        replace(interest, policy_id=pid, interest_type=role),
+                        correlation_id=correlation_id,
+                    )
+                    if pid == interest.policy_id:
+                        anchor_interest_id = result.interest_id
+                    results.append(result)
             self.workflow.record_certificate_issuance(
                 interest,
-                interest_id=result.interest_id,
+                interest_id=anchor_interest_id,
                 delivery_channel=delivery_channel,
                 correlation_id=correlation_id,
                 content_sha256=hashes.get(interest.holder_name, hashes.get("")),
+                policies=lines,
+                tenant_id=tenant_id,
             )
-            results.append(result)
+        if track and any(result.created for result in results):
+            # Only advance the replay state when we started at the generated state.
+            # A later fresh download must never bless a concurrent policy edit.
+            job.result_summary_json = {**summary, "delivery_state": self._delivery_state(job)}
         return results
 
-    def _record_fingerprint(self, pdf: bytes, policy, holder_name: str) -> None:
-        if self.session is not None:
-            record_fingerprint(
-                self.session,
-                pdf,
-                document_kind=DOCUMENT_KIND_CERTIFICATE,
-                policy=policy,
-                holder_name=holder_name,
-                actor=self.actor,
-            )
+    def _record_fingerprint(self, pdf, policy, holder_name, tenant_id, lines):
+        return record_fingerprint(
+            self.session,
+            pdf,
+            document_kind=DOCUMENT_KIND_CERTIFICATE,
+            policy=policy,
+            holder_name=holder_name,
+            actor=self.actor,
+            tenant_id=tenant_id,
+            policies=lines,
+        )
 
     def delivered_hashes(self, job_uuid: str, content: bytes) -> dict[str, str]:
         """Map holder name to certificate PDF hash for a downloaded artifact.
@@ -1404,8 +1425,10 @@ class CoiCompositionService:
         desc_font_size: int,
         warnings: tuple[str, ...],
         selected_vehicle_count: int = 0,
-        download_input: str | None = None,
+        delivery_input: str | None = None,
     ) -> None:
+        tenant_id = self.portfolio.query.get_policy_tenant_id(policy.id)
+        lines = printed_policies(self.session, tenant_id, payload)
         claim = self.operations.claim(job.job_uuid, lease_owner=self.worker_id)
         if claim is None:
             refreshed = self.operations.get(job.job_uuid)
@@ -1455,7 +1478,10 @@ class CoiCompositionService:
                 final_pdf,
                 content_type="application/pdf",
             )
-            self._record_fingerprint(final_pdf, policy, str(holder.get("name") or ""))
+            fingerprint = self._record_fingerprint(
+                final_pdf, policy, str(holder.get("name") or ""), tenant_id, lines
+            )
+            self.session.flush()
             running = self.operations.get(job.job_uuid)
             if running is None:
                 raise ApplicationValidationError("The certificate generation job was lost.")
@@ -1477,8 +1503,11 @@ class CoiCompositionService:
                 claim,
                 result_summary={
                     **(
-                        {"download_input": download_input, "policy_version": policy.version}
-                        if download_input
+                        {
+                            "delivery_input": delivery_input,
+                            "delivery_state": self._delivery_state(job),
+                        }
+                        if delivery_input
                         else {}
                     ),
                     "policy_id": int(policy.id),
@@ -1494,6 +1523,8 @@ class CoiCompositionService:
                     "correlation_id": result.correlation_id,
                     "duration_ms": result.duration_ms,
                     "byte_count": stored.size_bytes,
+                    "fingerprint_id": fingerprint.id,
+                    "pdf_hashes": {"": fingerprint.content_sha256},
                     "generated_count": 1,
                     "failed_count": 0,
                 },
@@ -1542,11 +1573,14 @@ class CoiCompositionService:
         policy,
         payload: dict,
         holders: list[dict],
+        delivery_input: str,
         coi_type: str,
         desc_font_size: int,
         warnings: tuple[str, ...],
         selected_vehicles: list | None = None,
     ) -> None:
+        tenant_id = self.portfolio.query.get_policy_tenant_id(policy.id)
+        lines = printed_policies(self.session, tenant_id, payload)
         claim = self.operations.claim(job.job_uuid, lease_owner=self.worker_id)
         if claim is None:
             refreshed = self.operations.get(job.job_uuid)
@@ -1562,6 +1596,7 @@ class CoiCompositionService:
         started = self._now()
         vehicles = list(selected_vehicles or [])
         try:
+            fingerprints = []
             zip_buffer = io.BytesIO()
             generated_count = 0
             failed_count = 0
@@ -1599,7 +1634,9 @@ class CoiCompositionService:
                     )
                     final_pdf = stamp_document_id(pdf)
                     archive.writestr(filename, final_pdf)
-                    self._record_fingerprint(final_pdf, policy, holder_name)
+                    fingerprints.append(
+                        self._record_fingerprint(final_pdf, policy, holder_name, tenant_id, lines)
+                    )
                     holder_names.append(holder_name)
                     generated_count += 1
 
@@ -1626,6 +1663,7 @@ class CoiCompositionService:
                 )
                 return
 
+            self.session.flush()
             filename = safe_bulk_zip_filename(insured_name)
             stored = self.artifact_store.put(
                 storage_key,
@@ -1665,6 +1703,10 @@ class CoiCompositionService:
                         else f"{len(holder_names)} holders"
                     ),
                     "holder_names": holder_names,
+                    "delivery_input": delivery_input,
+                    "delivery_state": self._delivery_state(job),
+                    "fingerprint_id": fingerprints[0].id,
+                    "pdf_hashes": {fp.holder_name: fp.content_sha256 for fp in fingerprints},
                     "coi_type": coi_type,
                     "filename": filename,
                     "warnings": merged_warnings,

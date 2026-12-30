@@ -93,8 +93,14 @@ def _metadata_without_new_objects():
     """ORM metadata as it looked at the previous Alembic head."""
 
     metadata = MetaData()
-    # policy_revision_changes / document_links arrive only in Milestone 4.
-    excluded = {"policy_revisions", "policy_revision_changes", "document_links"}
+    # Later provenance and COI tables reference revisions and cannot predate them.
+    excluded = {
+        "policy_revisions",
+        "policy_revision_changes",
+        "document_links",
+        "coi_issuance_policies",
+        "document_fingerprint_policies",
+    }
     for table in Base.metadata.sorted_tables:
         if table.name not in excluded:
             table.to_metadata(metadata)

@@ -20,7 +20,11 @@ from core.application.agent.text import collapse_lines
 from core.application.audit_telemetry_support import record_audit
 from core.application.authorization import Capability
 from core.application.coi_query import holder_names_similar, holder_search_words
-from core.database import DocumentIssuance, Policy
+from core.application.coi_slots import SLOT_LABELS
+from core.application.coi_snapshots import printed_limits
+from core.application.coi_sources import source_options, vehicle_policy
+from core.coi_payload import format_coi_vehicle_label
+from core.database import DocumentIssuance
 from modules.coi.holders import build_full_address
 
 logger = logging.getLogger(__name__)
@@ -390,24 +394,19 @@ def _policy_coverage(call: c.ToolCall, policy_id: int, coi_type: str, vehicle_id
     qs = _query(call)
     if (policy := qs.portfolio.get_policy_by_id(int(policy_id))) is None:
         raise err.ResourceNotFoundError("That policy was not found.")
-    known = {int(v.id) for v in policy.vehicles or ()}
-    if unknown := [str(i) for i in vehicle_ids or () if int(i) not in known]:
-        msg = f"Vehicle ids {', '.join(unknown)} are not on this policy. Use vehicle_id values from policy_get with the vehicles section."
-        raise err.ApplicationValidationError(msg, error_code="coi.unknown_vehicle")
     return qs.default_coverage_input(
         policy, coi_type=coi_type, selected_vehicle_ids=list(vehicle_ids or [])
     )
 
 
-def _coverage_label(cov) -> str:
-    ded = f" (deductible {cov.cargo_deductible})" if cov.cargo_deductible else ""
-    pairs = (
-        (cov.has_general_liability, f"General Liability {cov.gl_limits_preset}"),
-        (cov.has_auto_liability, f"Auto Liability {cov.liability_limit}"),
-        (cov.has_cargo, f"Cargo {cov.cargo_limit}{ded}"),
-        (cov.has_reefer, f"Reefer {cov.reefer_limit}"),
-    )
-    return "; ".join(lbl.rstrip() for on, lbl in pairs if on) or "None recorded on the policy"
+def _coverage_label(prep) -> str:
+    summaries = []
+    for slot, line in prep.payload["line_sources"].items():
+        label = "Auto Liability" if slot == "auto" else SLOT_LABELS[slot]
+        amounts = printed_limits(slot, line, remarks="auto" in prep.payload["line_sources"])
+        limits = " / ".join(filter(None, amounts.values()))
+        summaries.append(f"{label} · {line['policy_number']} · {line['carrier_name']} · {limits}")
+    return "; ".join(summaries) or "None recorded on the policy"
 
 
 def _from_job(comp, args: CoiPrepareInput):
@@ -425,10 +424,30 @@ def _from_job(comp, args: CoiPrepareInput):
         earlier = collapse_lines(str(req.get("description") or "")).strip()
         if (policy := comp.portfolio.get_policy_by_id(args.policy_id)) is None:
             raise err.ResourceNotFoundError("That policy was not found.")
-        sel = [v for v in policy.vehicles or () if int(v.id) in set(e_vids)]
+        # Reconstruct the prior selection by policy ID. Delivery can advance its version.
+        choices = source_options(comp.portfolio, policy)
+        sources = {
+            slot: source
+            for slot, (pid, _) in (req.get("slot_versions") or {}).items()
+            for source in choices.options.get(slot, ())
+            if source.policy.id == pid
+        }
+        vehicle_source = vehicle_policy(policy, sources)
+        vehicles = {v.id: v for v in vehicle_source.vehicles or ()}
+        sel = [vehicles[vid] for vid in e_vids if vid in vehicles]
+        if len(sel) != len(e_vids):
+            # A download can replace vehicle rows. Use the printed order only to
+            # compare the full standard wording, never to select vehicles for reissue.
+            positions = [
+                (earlier.find(v.vin or format_coi_vehicle_label(v)), v) for v in vehicles.values()
+            ]
+            sel = [v for pos, v in sorted(positions, key=lambda pair: pair[0]) if pos >= 0]
         h_name = str(req.get("holder_name") or "")
-        std = comp.workflow.default_description(policy, e_type, sel, h_name)
-        custom = bool(earlier) and earlier != collapse_lines(std).strip()
+        deductibles = (req.get("comp_deductible") or "", req.get("coll_deductible") or "")
+        std = comp.workflow.default_description(vehicle_source, e_type, sel, h_name, deductibles)
+        custom = bool(earlier) and (
+            len(sel) != len(e_vids) or earlier != collapse_lines(std).strip()
+        )
         desc, wording = (earlier, "copied custom") if custom else (None, "standard")
     coi_type = args.coi_type or e_type
     copied = {"job_uuid": args.from_job_uuid, "coi_type": coi_type, "wording": wording}
@@ -460,6 +479,10 @@ def coi_prepare(call: c.ToolCall, args: CoiPrepareInput) -> c.ToolResult:
     pkw = {"policy_id": args.policy_id, "holder_name": args.holder_name, "coi_type": coi_type}
     prep = comp.prepare_single(**pkw, vehicle_ids=vids, description=desc_in, coverage=cov)
     policy, holder, ev = prep.policy, prep.holder, [c.Evidence("policy", int(prep.policy.id))]
+    ev.extend(
+        c.Evidence("policy", pid)
+        for pid in sorted({pid for pid, _ in prep.payload["slot_versions"].values()} - {policy.id})
+    )
     if prep.validation.errors:
         data = {
             "ready": False,
@@ -479,11 +502,16 @@ def coi_prepare(call: c.ToolCall, args: CoiPrepareInput) -> c.ToolResult:
     def _vf(v):
         return f"{_vn(v)} ({f'VIN {masking.mask_vin(v.vin)}' if v.vin else 'no VIN'})"
 
-    vehicles, total_v = [_vf(v) for v in prep.selected_vehicles], len(policy.vehicles or ())
+    vehicles, total_v = (
+        [_vf(v) for v in prep.selected_vehicles],
+        len(prep.vehicle_source.vehicles or ()),
+    )
     card_v, card_long = _card_vehicle_note(vehicles, total_v)
     desc, hname = str(holder.get("description") or ""), str(holder.get("name") or "")
-    std = comp.workflow.default_description(policy, prep.coi_type, prep.selected_vehicles, hname)
-    custom, cov_text = desc.strip() != std.strip(), _coverage_label(cov)
+    std = comp.workflow.default_description(
+        prep.vehicle_source, prep.coi_type, prep.selected_vehicles, hname
+    )
+    custom, cov_text = desc.strip() != std.strip(), _coverage_label(prep)
     sel_ids = [int(v.id) for v in prep.selected_vehicles]
     payload = {
         "policy_id": int(policy.id),
@@ -590,12 +618,13 @@ def issuance_history(call: c.ToolCall, args: IssuanceInput) -> c.ToolResult:
     unfiltered = args.days is None and args.policy_id is None and not args.holder
     window = HISTORY_DEFAULT_DAYS if unfiltered else args.days
     di = DocumentIssuance
-    q = call.session.query(di, Policy.policy_number, Policy.insured_name).outerjoin(
-        Policy, Policy.id == di.policy_id
+    q = doc_iss.issuance_history(
+        call.session,
+        tenant_id=int(call.context.tenant_id),
+        policy_ids=[args.policy_id] if args.policy_id else None,
+        certificates_only=False,
     )
-    q = q.filter(di.tenant_id == int(call.context.tenant_id))
     eqs = (
-        (args.policy_id, di.policy_id),
         (DOCUMENT_KINDS[args.document_kind] if args.document_kind else None, di.document_kind),
         (args.channel, di.delivery_channel),
     )
@@ -619,16 +648,16 @@ def issuance_history(call: c.ToolCall, args: IssuanceInput) -> c.ToolResult:
             "type": r.interest_type,
             "channel": r.delivery_channel,
             "policy_id": r.policy_id,
-            "policy_number": pnum,
-            "insured_name": iname,
+            "policy_number": doc_iss.issuance_numbers(r) or None,
+            "insured_name": r.policy.insured_name if r.policy else None,
             "issued_by": masking.mask_email(r.actor_email),
         }
-        for r, pnum, iname in rows
+        for r in rows
     ]
     lims = ["The log starts when issuance tracking was added; older issues are absent."]
     if window is not None:
         lims.append(f"Only the last {window} days; give days for a longer window.")
-    pids = sorted({r.policy_id for r, _, _ in rows if r.policy_id})
+    pids = sorted({pid for r in rows for pid, _ in doc_iss.issuance_policies(r) if pid})
     ev = [c.Evidence("policy", pid) for pid in pids]
     data = {
         "total": total,
@@ -879,7 +908,7 @@ _DD = (
 )
 _DP = (
     "Validate one COI for a policy and a library holder and show the person a confirmation card. "
-    "Coverages come from the policy, as on the Create COI page. Does not create the PDF."
+    "Includes eligible, unambiguous sibling coverages as on Create COI. Does not create the PDF."
 )
 _TOOLS = (
     (

@@ -383,7 +383,6 @@ class CoiQueryService:
                 coi_type=cleaned_type,
                 holder_name=selected_holder or "",
                 holder_record=holder_record,
-                siblings=cleaned_mode == "single",
                 coverage=coverage,
                 description=description,
                 description_dirty=description_dirty,
@@ -427,9 +426,24 @@ class CoiQueryService:
         """
 
         defaults = self.compose_defaults(
-            policy, coi_type=coi_type, selected_vehicle_ids=selected_vehicle_ids, siblings=False
+            policy, coi_type=coi_type, selected_vehicle_ids=selected_vehicle_ids
         )
+        known = {v.id for v in defaults.vehicles}
+        if unknown := [str(i) for i in selected_vehicle_ids or () if int(i) not in known]:
+            raise ApplicationValidationError(
+                f"Vehicle ids {', '.join(unknown)} are not on this policy. Use vehicle_id values from policy_get with the vehicles section.",
+                error_code="coi.unknown_vehicle",
+            )
+        shared_row = "cargo" if coi_type == "Lienholder" else "physical_damage"
+        for slot in defaults.slots:
+            if not slot.source and slot.warning and slot.name != shared_row:
+                raise ApplicationValidationError(
+                    f"{slot.warning} in Create COI before issuing this certificate.",
+                    error_code="coi.ambiguous_source",
+                )
         return CoiCoverageFormInput(
+            slot_mode=True,
+            slot_sources={slot.name: slot.source for slot in defaults.slots if slot.source},
             has_general_liability=defaults.has_general_liability,
             gl_limits_preset=defaults.gl_limits_preset,
             gl_custom_values={field.name: field.value for field in defaults.gl_custom_fields},
@@ -453,7 +467,6 @@ class CoiQueryService:
         holder_name: str = "",
         holder_record: dict | None = None,
         selected_vehicle_ids: tuple[int, ...] | list[int] | None = None,
-        siblings: bool = True,
         coverage: CoiCoverageFormInput | None = None,
         description: str = "",
         description_dirty: bool = False,
@@ -466,7 +479,7 @@ class CoiQueryService:
         cleaned_type = coi_type if coi_type in COI_TYPES else DEFAULT_COI_TYPE
         lienholder = cleaned_type == "Lienholder"
         choices = source_options(self.portfolio, policy)
-        defaults = choices.defaults(policy, lienholder=lienholder, siblings=siblings)
+        defaults = choices.defaults(policy, lienholder=lienholder)
         has_gl, has_auto = _liability_defaults(payload)
         has_gl = has_gl and "gl" not in choices.primary_conflicts
         has_auto = has_auto and "auto" not in choices.primary_conflicts
