@@ -111,6 +111,100 @@ def test_gl_flat_limits_does_not_steal_neighbor_amount_when_preceding_limit_is_e
     assert "gl_med_exp_limit" not in limits
 
 
+def test_gl_flat_limits_does_not_turn_excluded_med_exp_into_limit_from_trailing_premium():
+    from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
+
+    processor = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Each Occurrence Limit $1,000,000",
+                    "General Aggregate Limit $2,000,000",
+                    "Medical Expense Limit Excluded",
+                    "Total Advance Premium $1,500",
+                ]
+            )
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert "gl_med_exp_limit" not in limits
+
+    backfilled = synthesize_missing_coverages([], limits, "general_liability")
+    assert "MED_PAY" not in {row["coverage_code"] for row in backfilled}
+
+
+def test_gl_flat_limits_multi_header_excluded_and_trailing_premium_never_assigns_premium():
+    processor = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Each Occurrence Limit $1,000,000",
+                    "Personal & Advertising Injury Limit Not Covered",
+                    "Medical Expense Limit N/A",
+                    "Total Advance Premium $1,500",
+                    "Deductible $2,500",
+                ]
+            )
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert "gl_personal_adv_limit" not in limits
+    assert "gl_med_exp_limit" not in limits
+
+    blank_multi_header = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Each Occurrence Limit $1,000,000",
+                    "Personal & Advertising Injury Limit",
+                    "Medical Expense Limit",
+                    "Total Advance Premium $1,500",
+                ]
+            )
+        ]
+    )
+    blank_limits = extract_general_liability_flat_limits(blank_multi_header, "general_liability")
+    assert blank_limits["gl_occurrence_limit"] == "$1,000,000"
+    assert "gl_personal_adv_limit" not in blank_limits
+    assert "gl_med_exp_limit" not in blank_limits
+
+
+def test_gl_flat_limits_parses_limits_without_dollar_signs():
+    processor = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Each Occurrence Limit 1,000,000 General Aggregate Limit 2,000,000",
+                    "Products/Completed Operations Aggregate 2,000,000",
+                    "Personal & Advertising Injury Limit 1,000,000",
+                    "Damage to Premises Rented to You Limit 100,000",
+                    "Medical Expense Limit 5,000",
+                ]
+            )
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert limits["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert limits["gl_personal_adv_limit"] == "$1,000,000"
+    assert limits["gl_fire_damage_limit"] == "$100,000"
+    assert limits["gl_med_exp_limit"] == "$5,000"
+
+
 def test_apply_gl_flat_repairs_ambiguous_multi_policy_skips_all_writes():
     processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
     final = {

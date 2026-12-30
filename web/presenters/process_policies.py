@@ -323,6 +323,7 @@ class ProcessPoliciesReviewGlClassificationView:
 class ProcessPoliciesReviewGlDetailsView:
     coverage_trigger: str
     retroactive_date: str
+    retroactive_date_input_type: str
     aggregate_applies_per: str
     aggregate_applies_other_text: str
     deductible_or_sir_type: str
@@ -991,6 +992,7 @@ def present_process_policies_review(
         gl_details_view = ProcessPoliciesReviewGlDetailsView(
             coverage_trigger=gl.coverage_trigger,
             retroactive_date=gl.retroactive_date,
+            retroactive_date_input_type=gl.retroactive_date_input_type,
             aggregate_applies_per=gl.aggregate_applies_per,
             aggregate_applies_other_text=gl.aggregate_applies_other_text,
             deductible_or_sir_type=gl.deductible_or_sir_type,

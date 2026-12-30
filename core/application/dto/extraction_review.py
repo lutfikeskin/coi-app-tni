@@ -114,6 +114,7 @@ class ExtractionReviewGlClassification:
 class ExtractionReviewGlDetails:
     coverage_trigger: str = ""
     retroactive_date: str = ""
+    retroactive_date_input_type: str = "date"
     aggregate_applies_per: str = ""
     aggregate_applies_other_text: str = ""
     deductible_or_sir_type: str = ""

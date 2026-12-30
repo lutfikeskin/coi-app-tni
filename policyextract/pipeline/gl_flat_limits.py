@@ -14,7 +14,7 @@ from policyextract.ontology.limits import (
 from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
 from policyextract.registry.capabilities import GL_FLAT_LIMIT_REPAIR, has_capability
 
-from .coverage_text_candidates import _money_value, _page_lines
+from .coverage_text_candidates import _page_lines
 from .memo_text import normalize_memo_collapsed_text
 
 _SECTION_START_RE = re.compile(
@@ -150,13 +150,51 @@ def _record_limit(
     )
 
 
-_DOLLAR_AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.\d{2})?)")
+_LIMIT_AMOUNT_RE = re.compile(
+    r"(?:"
+    r"\$\s*([0-9][0-9,]*(?:\.\d{2})?)"
+    r"|"
+    r"(?<![A-Za-z0-9$/.-])([1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.\d{2})?)(?![A-Za-z0-9/.-])"
+    r")"
+)
+_EXCLUDED_OR_NON_NUMERIC_RE = re.compile(
+    r"^\s*(?:[:\-–—]\s*)?(?:"
+    r"excluded|not\s+covered|not\s+applicable|n\s*/\s*a|nil|none|included|incl\.?"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+_COLUMN_HEADER_GAP_RE = re.compile(r"^[\s\-–—/|]*$")
+_TAIL_STOP_RE = re.compile(
+    r"\b("
+    r"(?:total|advance|estimated|annual|deposit|minimum|policy|coverage|subtotal)\s+"
+    r"(?:advance\s+|annual\s+|policy\s+|deposit\s+|estimated\s+)?premium|"
+    r"premium|"
+    r"deductible(?:\s+liability)?|"
+    r"self[- ]insured\s+retention|"
+    r"sir|"
+    r"retroactive\s+date|"
+    r"schedule\s+of\s+(?:classifications|forms|endorsements|hazards|locations)|"
+    r"classifications?\s+schedule|"
+    r"class\s+code|"
+    r"endorsements?\s+(?:and\s+forms|attached|schedule)|"
+    r"forms?\s+and\s+endorsements?|"
+    r"policy\s+fee|terrorism|surcharge|taxes?\s+and\s+fees?|"
+    r"exposure|payroll|gross\s+sales|receipts"
+    r")\b",
+    flags=re.IGNORECASE,
+)
 
 
-def _all_dollar_amounts(text: str) -> list[int]:
+def _truncate_at_stop(text: str) -> str:
+    stop = _TAIL_STOP_RE.search(text or "")
+    return (text or "")[: stop.start()] if stop else (text or "")
+
+
+def _all_limit_amounts(text: str) -> list[int]:
     values: list[int] = []
-    for match in _DOLLAR_AMOUNT_RE.finditer(text or ""):
-        amount = coerce_limit_int(match.group(1))
+    for match in _LIMIT_AMOUNT_RE.finditer(text or ""):
+        raw = match.group(1) or match.group(2)
+        amount = coerce_limit_int(raw)
         if amount is not None:
             values.append(amount)
     return values
@@ -187,33 +225,42 @@ def _extract_labeled_limits(
         ordered.append((start, end, field))
         last_end = end
 
-    # Group consecutive headers that have no dollar amount between them (collapsed
-    # multi-column schedules like GEICO memorandums) so we never misattribute one
-    # column's limit to a neighboring header.
+    # Group only adjacent headers separated by pure column punctuation/whitespace
+    # (collapsed multi-column schedules like GEICO memorandums). Any explicit
+    # non-numeric/excluded marker, limit value, or unrelated stop marker breaks
+    # the run so excluded coverages never absorb neighboring limits or premiums.
     resolved: dict[str, tuple[int, int]] = {}
     idx = 0
     while idx < len(ordered):
         run = [ordered[idx]]
         while idx + 1 < len(ordered):
             gap = text[ordered[idx][1] : ordered[idx + 1][0]]
-            if _all_dollar_amounts(gap):
+            if not _COLUMN_HEADER_GAP_RE.fullmatch(gap):
                 break
             idx += 1
             run.append(ordered[idx])
         next_start = ordered[idx + 1][0] if idx + 1 < len(ordered) else len(text)
-        tail = text[run[-1][1] : next_start]
-        amounts = _all_dollar_amounts(tail)
+        raw_tail = text[run[-1][1] : next_start]
+        if _EXCLUDED_OR_NON_NUMERIC_RE.match(raw_tail):
+            idx += 1
+            continue
+        bounded_tail = _truncate_at_stop(raw_tail)
+        amounts = _all_limit_amounts(bounded_tail)
         if len(run) == 1:
-            amount = amounts[0] if amounts else _money_value(tail)
-            if amount is not None:
-                resolved[run[0][2]] = (amount, run[0][0])
+            if amounts:
+                resolved[run[0][2]] = (amounts[0], run[0][0])
         elif len(amounts) == len(run):
             for (start, _end, field), amount in zip(run, amounts, strict=True):
                 resolved[field] = (amount, start)
         elif len(amounts) == 1:
-            # Earlier header(s) in the run had no dollar limit (e.g. "Excluded");
-            # only the final header immediately preceding the dollar amount owns it.
-            resolved[run[-1][2]] = (amounts[0], run[-1][0])
+            # Earlier header(s) in the run were blank; only assign to the final
+            # header when the amount appears directly after it with no intervening
+            # unrelated prose.
+            first_match = _LIMIT_AMOUNT_RE.search(bounded_tail)
+            if first_match and _COLUMN_HEADER_GAP_RE.fullmatch(
+                bounded_tail[: first_match.start()].replace(":", " ")
+            ):
+                resolved[run[-1][2]] = (amounts[0], run[-1][0])
         idx += 1
 
     # Record in canonical _LABEL_PATTERNS order for deterministic audit output.

@@ -620,7 +620,7 @@ def _html_date_field(value: Any) -> tuple[str, str]:
         return ("", "date")
     if _ISO_DATE_RE.fullmatch(raw):
         return (raw, "date")
-    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y"):
         try:
             return (datetime.strptime(raw, pattern).date().isoformat(), "date")
         except ValueError:
@@ -1250,7 +1250,9 @@ def _gl_details_from_payload(
         val = extensions.get(f"general_liability.{name}")
         return "" if val is None else str(val).strip()
 
-    retro_val, _ = _html_date_field(extensions.get("general_liability.retroactive_date"))
+    retro_val, retro_input_type = _html_date_field(
+        extensions.get("general_liability.retroactive_date")
+    )
     ded_raw = extensions.get("general_liability.deductible_or_sir_amount")
     ded_amount = "" if ded_raw is None else str(ded_raw).strip()
 
@@ -1289,6 +1291,7 @@ def _gl_details_from_payload(
     return ExtractionReviewGlDetails(
         coverage_trigger=_str_ext("coverage_trigger"),
         retroactive_date=retro_val,
+        retroactive_date_input_type=retro_input_type,
         aggregate_applies_per=_str_ext("aggregate_applies_per"),
         aggregate_applies_other_text=_str_ext("aggregate_applies_other_text"),
         deductible_or_sir_type=_str_ext("deductible_or_sir_type"),

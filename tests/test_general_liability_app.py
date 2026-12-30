@@ -444,3 +444,69 @@ def test_policy_detail_hides_gl_card_on_auto_and_shows_collapsible_vehicles_on_g
         assert "<details" in gl_resp.text
         assert "1FT7W2B60PEC00002" in gl_resp.text
         assert "No drivers recorded." not in gl_resp.text
+
+
+def test_review_retroactive_date_formats_and_unparseable_text_survive_render_and_save(
+    monkeypatch, tmp_path: Path
+):
+    db_path = tmp_path / "gl_retro_dates.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="admin", email="gl-retro@example.test")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+
+    cases = [
+        ("CGL-RETRO-DASH", "01-01-2020", "2020-01-01", "date"),
+        ("CGL-RETRO-SLASH", "2020/01/01", "2020-01-01", "date"),
+        ("CGL-RETRO-TEXT", "None / Policy Inception", "None / Policy Inception", "text"),
+    ]
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        for idx, (policy_number, raw_retro, expected_value, expected_input_type) in enumerate(
+            cases
+        ):
+            job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key=f"gl-retro-{idx}")
+            payload = _gl_extracted_payload()
+            payload["policy"]["policy_number"] = policy_number
+            payload["product_data"]["general_liability"]["coverage_trigger"] = "claims_made"
+            payload["product_data"]["general_liability"]["retroactive_date"] = raw_retro
+            _execute_with_payload(engine, store, job_uuid, payload)
+
+            path = f"/policies/process/jobs/{job_uuid}"
+            review_resp = client.get(f"{path}/review")
+            assert review_resp.status_code == 200
+            html = review_resp.text
+            match = re.search(
+                r'<input[^>]*id="review-gl-retroactive-date"[^>]*>',
+                html,
+            )
+            assert match is not None, "retroactive date input missing"
+            input_tag = match.group(0)
+            assert f'type="{expected_input_type}"' in input_tag, input_tag
+            assert f'value="{expected_value}"' in input_tag, input_tag
+
+            # Submitting the rendered value back through save must preserve retroactive_date.
+            save_resp = client.post(
+                f"{path}/save",
+                data={
+                    "_csrf": session.csrf_token,
+                    "expected_state_token": _state_token(html),
+                    "idempotency_key": f"gl-retro-save-{idx}",
+                    "policy_number": policy_number,
+                    "carrier_name": "Example Mutual Insurance Company",
+                    "insured_name": "Example Builders LLC",
+                    "effective_date": "2026-01-01",
+                    "expiration_date": "2027-01-01",
+                    "gl_details_present": "1",
+                    "gl_details.coverage_trigger": "claims_made",
+                    "gl_details.retroactive_date": expected_value,
+                    "gl_details.aggregate_applies_per": "project",
+                },
+                follow_redirects=False,
+            )
+            assert save_resp.status_code in (200, 303), save_resp.text
+            with UnitOfWork(engine) as uow:
+                saved = uow.session.query(Policy).filter_by(policy_number=policy_number).one()
+                ext = json.loads(saved.extraction_extras or "{}")["product_extensions"]
+                assert ext["general_liability.retroactive_date"] == expected_value

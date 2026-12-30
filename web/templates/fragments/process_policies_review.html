@@ -335,7 +335,7 @@
               <div class="review-field-head">
                 <label class="review-field-label" for="review-gl-retroactive-date">Retroactive date</label>
               </div>
-              <input id="review-gl-retroactive-date" class="review-field-input" type="date" name="gl_details.retroactive_date" value="{{ review.gl_details.retroactive_date }}" placeholder="Claims-made only">
+              <input id="review-gl-retroactive-date" class="review-field-input" type="{{ review.gl_details.retroactive_date_input_type }}" name="gl_details.retroactive_date" value="{{ review.gl_details.retroactive_date }}" placeholder="Claims-made only">
               {% if review.gl_details.errors.get('retroactive_date') %}<span class="field-error" role="alert">{{ review.gl_details.errors['retroactive_date'] }}</span>{% endif %}
             </div>
             <div class="review-field{% if review.gl_details.errors.get('aggregate_applies_per') %} has-error{% endif %}">

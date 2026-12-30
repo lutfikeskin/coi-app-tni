@@ -112,13 +112,31 @@ def _apply_in_place(monkeypatch, live: dict, generated: dict) -> list[str]:
 
     Returns the top-level keys that changed. Nested dicts stay the same objects,
     so an alias such as ``POLICY_TYPE_CONSTRAINTS['commercial_auto'] is
-    COMMERCIAL_AUTO_CONSTRAINT`` survives the edit.
+    COMMERCIAL_AUTO_CONSTRAINT`` survives the edit. When any key is deleted,
+    keys are removed in reverse insertion order so ``monkeypatch.undo()``
+    restores the exact original key order (``build_legacy_snapshot`` uses
+    ``sort_keys=False``).
     """
     changed: list[str] = []
-    for key in list(live):
-        if key not in generated:
+    deleted = [key for key in live if key not in generated]
+    if deleted:
+        original = dict(live)
+        for key in reversed(list(live)):
             monkeypatch.delitem(live, key)
-            changed.append(key)
+        for key, value in generated.items():
+            prev = original.get(key, _MISSING)
+            if isinstance(prev, dict) and isinstance(value, dict):
+                if _apply_in_place(monkeypatch, prev, value):
+                    changed.append(key)
+                monkeypatch.setitem(live, key, prev)
+            else:
+                if prev is _MISSING or type(prev) is not type(value) or prev != value:
+                    changed.append(key)
+                monkeypatch.setitem(live, key, value)
+        for key in deleted:
+            if key not in changed:
+                changed.append(key)
+        return changed
     for key, value in generated.items():
         current = live.get(key, _MISSING)
         if isinstance(current, dict) and isinstance(value, dict):
@@ -292,6 +310,25 @@ def _general_liability_manifest(monkeypatch):
     assert ontology_registry.POLICY_TYPE_CONSTRAINTS["general_liability"]["forbidden_codes"] == [
         "GL_DAMAGE_RENTED_PREMISES"
     ]
+
+
+def test_manifest_edit_undo_preserves_legacy_snapshot_key_order():
+    """Undoing a manifest edit that drops a nested key must preserve dict key order."""
+    from tests.catalog.test_registry_parity import build_legacy_snapshot
+
+    before = json.dumps(
+        build_legacy_snapshot(), sort_keys=False, separators=(",", ":"), ensure_ascii=False
+    )
+    mp = pytest.MonkeyPatch()
+    try:
+        _general_liability_manifest(mp)
+    finally:
+        mp.undo()
+        get_cached_registry_json.cache_clear()
+    after = json.dumps(
+        build_legacy_snapshot(), sort_keys=False, separators=(",", ":"), ensure_ascii=False
+    )
+    assert after == before
 
 
 # (edit, the edited product's parity-hash keys it must change)
