@@ -111,6 +111,29 @@ def test_b01_default_gl_limits_choice_never_borrows_auto_liability_limit(monkeyp
     )
     assert default_gl_limits_choice(SimpleNamespace()) == GL_LIMITS_OPTION_1M
 
+    # $10M / $12M limits must never substring-match 1M or 2M presets.
+    monkeypatch.setattr(
+        "core.application.coi_coverage_overrides.format_policy_limits",
+        lambda limits: {
+            "general_liability_limit": "",
+            "gl_occurrence_limit": "",
+            "gl_general_aggregate": "$10,000,000",
+            "liability_limit": "",
+        },
+    )
+    assert default_gl_limits_choice(SimpleNamespace()) == GL_LIMITS_DEFAULT
+
+    monkeypatch.setattr(
+        "core.application.coi_coverage_overrides.format_policy_limits",
+        lambda limits: {
+            "general_liability_limit": "",
+            "gl_occurrence_limit": "",
+            "gl_general_aggregate": "$12,000,000",
+            "liability_limit": "",
+        },
+    )
+    assert default_gl_limits_choice(SimpleNamespace()) == GL_LIMITS_DEFAULT
+
 
 def test_b01_auto_only_policy_does_not_default_general_liability_on(monkeypatch, tmp_path):
     """Auto-only policy (even with ORM default has_general_liability=True) keeps GL unchecked."""
@@ -192,6 +215,28 @@ def test_b01_auto_only_policy_does_not_default_general_liability_on(monkeypatch,
         assert gl_defaults.extracted_has_general_liability is True
         assert gl_defaults.gl_limits_preset == GL_LIMITS_OPTION_2M
         assert gl_defaults.has_auto_liability is True
+
+        # Aggregate-only GL (missing GL_OCCURRENCE) must NOT auto-enable GL and
+        # expand into an unextracted $1M occurrence preset.
+        agg_only_policy = Policy(
+            policy_number="GL-AGG-ONLY-1",
+            insured_name="Aggregate Only LLC",
+            carrier_name="Example Mutual",
+            policy_type="commercial_auto",
+            status="active",
+            effective_date=business_time.today() - timedelta(days=10),
+            expiration_date=business_time.today() + timedelta(days=355),
+        )
+        agg_only_policy.coverages.append(
+            Coverage(
+                coverage_code="GL_AGGREGATE",
+                family="general_liability",
+                aggregate=2_000_000,
+            )
+        )
+        agg_defaults = query_svc.compose_defaults(agg_only_policy)
+        assert agg_defaults.has_general_liability is False
+        assert agg_defaults.extracted_has_general_liability is False
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
