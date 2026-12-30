@@ -410,3 +410,304 @@ def test_p05_cover_letter_plus_late_declarations_still_routes_without_llm_classi
     assert result.disposition == Disposition.REVIEW
     assert "TRUNCATED_PACKET_REVIEW" in {f.code for f in result.findings}
     assert provider.uploaded_page_counts == [10]
+
+
+def _synthetic_25_page_packet_with_late_evidence() -> bytes:
+    """25-page packet where unique policy/VIN/coverage evidence sits on pages 23-25.
+
+    - Pages 1-3 (0..2): Declarations overview (kept)
+    - Pages 4-15 (3..14): Standard ISO boilerplate (12 pages, omitted)
+    - Pages 16-22 (15..21): Schedules (7 pages; 4 kept, 3 omitted)
+    - Page 23 (22): Declarations summary with unique policy number, insured, dates, premium (kept)
+    - Page 24 (23): Endorsement / schedule with unique VIN (kept)
+    - Page 25 (24): Endorsement mentioning Motor Truck Cargo (kept)
+    """
+    pages: list[list[str]] = [
+        [
+            "BUSINESS AUTO DECLARATIONS",
+            "Commercial Auto Policy",
+            "Carrier: Progressive Commercial",
+            "Combined Single Limit Auto Liability: $1,000,000",
+        ],
+        [
+            "BUSINESS AUTO DECLARATIONS - SCHEDULE OF COVERAGES",
+            "Uninsured Motorists Bodily Injury: $1,000,000",
+            "Comprehensive Deductible: $1,000  Collision Deductible: $1,000",
+        ],
+        [
+            "COMMON POLICY DECLARATIONS",
+            "Underwriter: United Financial Casualty Company",
+            "NAIC: 11770",
+        ],
+    ]
+    for idx in range(4, 16):
+        pages.append(
+            [
+                "COMMERCIAL AUTO COVERAGE FORM CA 00 01",
+                f"SECTION II - COVERED AUTOS LIABILITY COVERAGE (PAGE {idx})",
+                "Various provisions in this policy restrict coverage.",
+                "Read the entire policy carefully to determine rights and duties.",
+                "COMMON POLICY CONDITIONS AND DEFINITIONS",
+                "Nuclear Energy Liability Exclusion and general terms apply.",
+            ]
+        )
+    for idx in range(1, 8):
+        pages.append(
+            [
+                f"SCHEDULE OF COVERED AUTOS YOU OWN - PAGE {idx}",
+                f"Unit #{idx}: 2024 FREIGHTLINER CASCADIA",
+                "Covered Auto Symbol: 7  Stated Amount: $125,000",
+                "Comp Deductible: $1,000  Coll Deductible: $1,000",
+            ]
+        )
+    # Page 23 (index 22): Declarations item with unique policy fields
+    pages.append(
+        [
+            "BUSINESS AUTO DECLARATIONS - POLICY SUMMARY",
+            "Policy Number: CA-LATE-23001",
+            "Named Insured: Late Page Carrier Corp",
+            "Policy Period: 02/15/2026 to 02/15/2027",
+            "Total Annual Premium: $18,250.00",
+        ]
+    )
+    # Page 24 (index 23): Endorsement listing unique VIN
+    pages.append(
+        [
+            "THIS ENDORSEMENT CHANGES THE POLICY. PLEASE READ IT CAREFULLY.",
+            "ENDORSEMENT FOR MOTOR CARRIER POLICIES OF INSURANCE MCS-90",
+            "Listed Tractor VIN: 1HGCM82633A004352",
+            "Limit of Insurance: $1,000,000 Public Liability",
+        ]
+    )
+    # Page 25 (index 24): Endorsement with Motor Truck Cargo text signal
+    pages.append(
+        [
+            "THIS ENDORSEMENT CHANGES THE POLICY. PLEASE READ IT CAREFULLY.",
+            "MOTOR TRUCK CARGO LEGAL LIABILITY ENDORSEMENT",
+            "Motor Truck Cargo Limit: $100,000 Deductible: $1,000",
+        ]
+    )
+    assert len(pages) == 25
+    return _multi_page_text_pdf(pages)
+
+
+def test_p05_sliced_packet_maps_field_evidence_and_grounding_to_original_pdf_pages():
+    from core.application.extraction_review import _field_evidence_entry
+
+    pdf = _synthetic_25_page_packet_with_late_evidence()
+    payload = _clean_commercial_auto_payload()
+    payload["policy"].update(
+        {
+            "policy_number": "CA-LATE-23001",
+            "insured_name": "Late Page Carrier Corp",
+            "effective_date": "2026-02-15",
+            "expiration_date": "2027-02-15",
+            "premium": "$18,250.00",
+        }
+    )
+    # Omit CARGO_LEGAL_LIAB from coverages so coverage_signal_audit records page 25 (index 24).
+    payload["coverages"] = [
+        row for row in payload["coverages"] if row["coverage_code"] != "CARGO_LEGAL_LIAB"
+    ]
+    provider = _RecordingProvider(payload)
+
+    result = Extractor(provider=provider).extract(pdf)
+    selected_pages = result.payload["extraction_audit"]["packet_triage"]["selected_pages"]
+    assert 23 in selected_pages
+    assert 24 in selected_pages
+    assert 25 in selected_pages
+    assert len(selected_pages) == 10
+    # Slice-local positions for pages 23..25 are 8..10, NOT 23..25.
+    assert selected_pages.index(23) + 1 < 23
+
+    # field_evidence must carry 1-based page numbers in the ORIGINAL uploaded PDF.
+    evidence = result.payload["field_evidence"]
+    assert evidence["policy_number"][0]["page_number"] == 23
+    assert evidence["insured_name"][0]["page_number"] == 23
+    assert evidence["premium"][0]["page_number"] == 23
+    assert _field_evidence_entry("policy_number", result.payload)[0] == 23
+
+    # field_grounding must also report 1-based original PDF page numbers.
+    grounding_by_field = {
+        entry["field"]: entry
+        for entry in result.payload["extraction_audit"]["field_grounding"]["fields"]
+    }
+    assert grounding_by_field["policy_number"]["status"] == "found"
+    assert grounding_by_field["policy_number"]["page_number"] == 23
+    assert grounding_by_field["effective_date"]["page_number"] == 23
+    assert grounding_by_field["expiration_date"]["page_number"] == 23
+    assert grounding_by_field["insured_name"]["page_number"] == 23
+    assert grounding_by_field["vehicles[0].vin"]["status"] == "found"
+    assert grounding_by_field["vehicles[0].vin"]["page_number"] == 24
+
+    # coverage_signal_audit page_index must reflect 0-based original PDF index (24 for page 25).
+    cargo_signals = [
+        entry
+        for entry in result.payload["extraction_audit"].get("coverage_signal_audit", [])
+        if entry.get("label") == "CARGO_LEGAL_LIAB"
+    ]
+    assert cargo_signals
+    assert cargo_signals[0]["page_index"] == 24
+
+    # page_dimensions reflects the original 25-page PDF.
+    assert len(result.payload["page_dimensions"]) == 25
+
+
+def test_p05_sliced_packet_targeted_verification_maps_page_numbers_to_original_pdf():
+    pdf = _synthetic_25_page_packet_with_late_evidence()
+    payload = _clean_commercial_auto_payload()
+    payload["policy"].update(
+        {
+            "policy_number": "CA-LATE-23001",
+            "insured_name": "Late Page Carrier Corp",
+            "effective_date": "2026-02-15",
+            "expiration_date": "2027-02-15",
+            "premium": "$18,250.00",
+        }
+    )
+    # Invalid check digit triggers targeted verification for vehicles[0].vin.
+    payload["vehicles"][0]["vin"] = "1HGCM82633A004351"
+
+    processor = PdfProcessor(pdf)
+    triage = triage_packet_pages(processor, max_model_pages=10)
+    slice_page_for_orig_24 = triage.selected_indices.index(23) + 1
+    assert slice_page_for_orig_24 != 24
+
+    class _VerifyingProvider(_RecordingProvider):
+        def generate_structured(self, request) -> StructuredGenerationResult:
+            if request.request_type == "targeted_verification":
+                return StructuredGenerationResult(
+                    text=json.dumps(
+                        [
+                            {
+                                "target_id": "target-0",
+                                "resolution": "CORRECTED",
+                                "document_value": "1HGCM82633A004352",
+                                "page_number": slice_page_for_orig_24,
+                            }
+                        ]
+                    ),
+                    usage=TokenUsage(input_tokens=50, cached_input_tokens=0, output_tokens=30),
+                    model_version="fake-1",
+                    finish_reason="STOP",
+                )
+            return super().generate_structured(request)
+
+    provider = _VerifyingProvider(payload)
+    result = Extractor(provider=provider).extract(pdf)
+    verification = result.payload["verification"]
+    assert verification["status"] == "corrected"
+    assert verification["corrections"][0]["page_number"] == 24
+    assert verification["target_results"][0]["page_number"] == 24
+
+
+def test_p05_slice_failure_fails_closed_without_uploading_full_packet(monkeypatch):
+    from policyextract.errors import ExtractionError
+
+    pdf = _synthetic_25_page_us_packet()
+    provider = _RecordingProvider(_clean_commercial_auto_payload())
+
+    # Simulate an internal pypdf slicing error.
+    def _boom(self, page):
+        raise RuntimeError("corrupt xref during slice")
+
+    monkeypatch.setattr(pypdf.PdfWriter, "add_page", _boom)
+
+    # Strict slicing raises explicitly instead of returning the full document.
+    with pytest.raises(ExtractionError):
+        PdfProcessor(pdf).create_slice([0, 1], strict=True)
+
+    # Non-strict callers retain existing fallback behavior.
+    assert PdfProcessor(pdf).create_slice([0, 1]) == pdf
+
+    # Pipeline fails closed and never uploads the unsliced >10-page PDF.
+    with pytest.raises(ExtractionError):
+        Extractor(provider=provider).extract(pdf)
+    assert provider.uploaded_bytes == []
+
+
+def test_p05_runner_rejects_unsliced_bytes_returned_by_create_slice(monkeypatch):
+    from policyextract.errors import ExtractionError
+
+    pdf = _synthetic_25_page_us_packet()
+    provider = _RecordingProvider(_clean_commercial_auto_payload())
+
+    # Even if a subclass/mock returns the full 25-page PDF from create_slice,
+    # the runner must verify the sliced page count against model_page_budget.
+    monkeypatch.setattr(
+        PdfProcessor, "create_slice", lambda self, indices, **kwargs: self.file_bytes
+    )
+
+    with pytest.raises(ExtractionError):
+        Extractor(provider=provider).extract(pdf)
+    assert provider.uploaded_bytes == []
+
+
+def test_p05_cache_scopes_sliced_results_by_model_page_budget(tmp_path):
+    from policyextract.hooks import FileResultCache
+
+    pdf = _synthetic_25_page_us_packet()
+    cache = FileResultCache(tmp_path / "cache")
+    provider = _RecordingProvider(_clean_commercial_auto_payload())
+
+    # 1. Run with max_model_pages=10 -> sliced, REVIEW with TRUNCATED_PACKET_REVIEW.
+    ext_10 = Extractor(provider=provider, cache=cache, config=ExtractorConfig(max_model_pages=10))
+    res_10 = ext_10.extract(pdf)
+    assert provider.uploaded_page_counts == [10]
+    assert res_10.disposition == Disposition.REVIEW
+    assert "TRUNCATED_PACKET_REVIEW" in {f.code for f in res_10.findings}
+
+    # 2. Repeat with max_model_pages=10 -> cache hit, REVIEW preserved.
+    res_10_hit = ext_10.extract(pdf)
+    assert res_10_hit.usage.provider_calls == 0
+    assert provider.uploaded_page_counts == [10]
+    assert res_10_hit.disposition == Disposition.REVIEW
+    assert "TRUNCATED_PACKET_REVIEW" in {f.code for f in res_10_hit.findings}
+
+    # 3. Run with higher budget max_model_pages=15 -> must MISS and upload 15 pages.
+    ext_15 = Extractor(provider=provider, cache=cache, config=ExtractorConfig(max_model_pages=15))
+    res_15 = ext_15.extract(pdf)
+    assert res_15.usage.provider_calls > 0
+    assert provider.uploaded_page_counts == [10, 15]
+    assert res_15.payload["extraction_audit"]["packet_triage"]["selected_page_count"] == 15
+    assert res_15.disposition == Disposition.REVIEW
+    assert "TRUNCATED_PACKET_REVIEW" in {f.code for f in res_15.findings}
+
+    # 4. Run with full budget max_model_pages=25 -> must MISS and upload all 25 pages cleanly.
+    ext_25 = Extractor(provider=provider, cache=cache, config=ExtractorConfig(max_model_pages=25))
+    res_25 = ext_25.extract(pdf)
+    assert res_25.usage.provider_calls > 0
+    assert provider.uploaded_page_counts == [10, 15, 25]
+    assert "packet_triage" not in (res_25.payload.get("extraction_audit") or {})
+    assert "TRUNCATED_PACKET_REVIEW" not in {f.code for f in res_25.findings}
+    assert res_25.disposition == Disposition.PASS
+
+    # 5. Normal <= max_model_pages PDF shares cache cleanly across budgets.
+    short_pages = [
+        [
+            "BUSINESS AUTO DECLARATIONS",
+            "Commercial Auto Policy",
+            "Policy Number: CA-PKT-25001",
+            "Named Insured: Summit Freight Logistics LLC",
+            "Carrier: Progressive Commercial",
+            "Policy Period: 01/01/2026 to 01/01/2027",
+            "Total Annual Premium: $14,500.00",
+            "Combined Single Limit Auto Liability: $1,000,000",
+            "Motor Truck Cargo Limit: $100,000 Deductible: $1,000",
+            "Uninsured Motorists Bodily Injury: $1,000,000",
+            "Comprehensive Deductible: $1,000  Collision Deductible: $1,000",
+        ]
+    ] + [[f"Schedule continuation page {idx}"] for idx in range(2, 6)]
+    short_pdf = _multi_page_text_pdf(short_pages)
+    short_provider = _RecordingProvider(_clean_commercial_auto_payload())
+    short_10 = Extractor(
+        provider=short_provider, cache=cache, config=ExtractorConfig(max_model_pages=10)
+    )
+    short_25 = Extractor(
+        provider=short_provider, cache=cache, config=ExtractorConfig(max_model_pages=25)
+    )
+    first_short = short_10.extract(short_pdf)
+    second_short = short_25.extract(short_pdf)
+    assert first_short.disposition == Disposition.PASS
+    assert second_short.usage.provider_calls == 0
+    assert len(short_provider.uploaded_bytes) == 1

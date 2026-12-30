@@ -7,9 +7,16 @@ import pypdf
 
 from policyextract._logging import logger
 from policyextract.config import ExtractorConfig
+from policyextract.errors import ExtractionError
 from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf
 
-__all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor"]
+__all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor", "count_pdf_pages"]
+
+
+def count_pdf_pages(file_bytes: bytes) -> int:
+    """Return the page count of a PDF byte payload using pypdf."""
+    return len(pypdf.PdfReader(io.BytesIO(file_bytes)).pages)
+
 
 # Stop decoding page text past this many characters. Real policy pages are a
 # few thousand characters each; a crafted stream cannot grow the string
@@ -122,10 +129,11 @@ class PdfProcessor:
             logger.error("Error getting dimensions: %s", e)
             return []
 
-    def create_slice(self, page_indices: list[int]) -> bytes:
+    def create_slice(self, page_indices: list[int], *, strict: bool = False) -> bytes:
         """
         Creates a new PDF bytes object containing only the specified pages.
-        Pages are 0-indexed.
+        Pages are 0-indexed. When ``strict=True``, raises ``ExtractionError``
+        instead of falling back to the full document or page 0.
         """
         try:
             writer = pypdf.PdfWriter()
@@ -133,7 +141,11 @@ class PdfProcessor:
 
             valid_pages = [p for p in page_indices if 0 <= p < total_pages]
 
-            if not valid_pages:
+            if not valid_pages or (strict and len(valid_pages) != len(page_indices)):
+                if strict:
+                    raise ExtractionError(
+                        "Failed to slice PDF packet: selected pages are out of range."
+                    )
                 # Fallback: if no valid pages, return the first page to avoid empty PDF error
                 # or maybe just return self.file_bytes?
                 # For safety in extraction, a single page is better than a full doc crash
@@ -148,10 +160,17 @@ class PdfProcessor:
 
             out_buffer = io.BytesIO()
             writer.write(out_buffer)
-            return out_buffer.getvalue()
+            sliced_bytes = out_buffer.getvalue()
+            if strict and count_pdf_pages(sliced_bytes) != len(valid_pages):
+                raise ExtractionError("Failed to slice PDF packet: sliced page count mismatch.")
+            return sliced_bytes
 
         except Exception as e:
-            logger.error("PdfProcessor Error: %s", e)
+            logger.error("PdfProcessor Error: %s", type(e).__name__)
+            if strict:
+                if isinstance(e, ExtractionError):
+                    raise
+                raise ExtractionError("Failed to slice PDF packet.") from e
             # Fallback to full document on critical slicing error
             return self.file_bytes
 
