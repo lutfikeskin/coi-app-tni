@@ -59,6 +59,8 @@ _DECLARATIONS_FIELD_MARKERS = (
     "total premium",
     "underwriter",
     "naic",
+    "claims-made",
+    "retroactive date",
 )
 
 _ENDORSEMENT_MARKERS = (
@@ -73,9 +75,12 @@ _ENDORSEMENT_MARKERS = (
     "ca 99 48",
     "cg 20 ",
     "cg 24 ",
+    "cg 25 ",
     "additional insured",
     "waiver of subrogation",
     "primary and noncontributory",
+    "self-insured retention",
+    "deductible liability",
     "named driver exclusion",
     "driver exclusion",
     "hired auto",
@@ -96,8 +101,12 @@ _SCHEDULE_MARKERS = (
     "schedule of drivers",
     "schedule of locations",
     "schedule of hazards",
+    "schedule of classifications",
+    "classification schedule",
+    "class code",
     "schedule of limits",
     "schedule of endorsements",
+    "schedule of forms",
     "forms and endorsements",
     "equipment schedule",
     "cargo schedule",
@@ -116,6 +125,10 @@ _BOILERPLATE_MARKERS = (
     "nuclear energy liability exclusion",
     "various provisions in this policy restrict coverage",
     "read the entire policy carefully",
+    "section i - coverages",
+    "coverage a bodily injury and property damage liability",
+    "coverage b personal and advertising injury liability",
+    "coverage c medical payments",
     "section ii -",
     "section iii -",
     "section iv -",
@@ -126,6 +139,15 @@ _BOILERPLATE_MARKERS = (
     "terrorism risk insurance act",
     "table of contents",
     "this page intentionally left blank",
+)
+
+_CGL_BASE_FORM_MARKERS = ("cg 00 01", "cg 00 02")
+_CGL_BOILERPLATE_CONTEXT_MARKERS = (
+    "exclusions",
+    "insuring agreement",
+    "insurance services office",
+    "iso properties",
+    "section i",
 )
 
 _VIN_RE = re.compile(r"\b(?=[A-HJ-NPR-Z0-9]{17}\b)(?=[A-HJ-NPR-Z0-9]*\d)[A-HJ-NPR-Z0-9]{17}\b")
@@ -178,6 +200,18 @@ def _score_page(index: int, raw_text: str) -> _PageScore:
     endorsement_hits = sum(1 for marker in _ENDORSEMENT_MARKERS if marker in lower)
     schedule_hits = sum(1 for marker in _SCHEDULE_MARKERS if marker in lower)
     boilerplate_hits = sum(1 for marker in _BOILERPLATE_MARKERS if marker in lower)
+    cgl_base_form_ref = any(marker in lower for marker in _CGL_BASE_FORM_MARKERS)
+    cgl_form_ref_boost = 0
+    if cgl_base_form_ref:
+        cgl_boilerplate_context = any(
+            marker in lower for marker in _CGL_BOILERPLATE_CONTEXT_MARKERS
+        )
+        if boilerplate_hits > 0 or (
+            cgl_boilerplate_context and dec_hits == 0 and schedule_hits == 0
+        ):
+            boilerplate_hits += 1
+        elif dec_hits > 0 or schedule_hits > 0:
+            cgl_form_ref_boost = 15
     vin_hits = min(3, len(_VIN_RE.findall(raw_text)))
     dollar_hits = min(4, len(_DOLLAR_RE.findall(raw_text)))
 
@@ -187,6 +221,9 @@ def _score_page(index: int, raw_text: str) -> _PageScore:
         or "endorsement" in lower
         or "mcs-90" in lower
         or "mcs 90" in lower
+        or "cg 25 " in lower
+        or "self-insured retention" in lower
+        or "deductible liability" in lower
         or endorsement_hits >= 2
     )
     has_schedule = schedule_hits > 0 or vin_hits > 0
@@ -198,6 +235,7 @@ def _score_page(index: int, raw_text: str) -> _PageScore:
         + schedule_hits * 28
         + vin_hits * 18
         + dollar_hits * 8
+        + cgl_form_ref_boost
         - boilerplate_hits * 35
     )
     if index == 0 and boilerplate_hits == 0:

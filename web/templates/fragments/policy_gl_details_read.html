@@ -1,0 +1,47 @@
+{% import "macros/policy_sections.html" as sections %}
+<section id="policy-gl-details" class="policy-section" data-policy-section aria-labelledby="policy-gl-details-title">
+  <div class="policy-section-head">
+    <h2 id="policy-gl-details-title">General Liability Details</h2>
+  </div>
+  {% if detail.gl_details.has_details %}
+  <div class="policy-card">
+    <dl class="policy-fields-grid">
+      <div class="policy-field"><dt>Coverage trigger</dt><dd>{{ sections.value(detail.gl_details.coverage_trigger) }}</dd></div>
+      {% if detail.gl_details.retroactive_date %}
+      <div class="policy-field"><dt>Retroactive date</dt><dd>{{ sections.value(detail.gl_details.retroactive_date) }}</dd></div>
+      {% endif %}
+      <div class="policy-field"><dt>Aggregate applies per</dt><dd>{{ sections.value(detail.gl_details.aggregate_applies_per) }}</dd></div>
+      <div class="policy-field"><dt>Deductible / SIR</dt><dd>{{ sections.value(detail.gl_details.deductible_or_sir) }}</dd></div>
+      <div class="policy-field">
+        <dt>Endorsements</dt>
+        <dd>{% if detail.gl_details.endorsements %}{{ detail.gl_details.endorsements | join(', ') }}{% else %}{{ sections.value('') }}{% endif %}</dd>
+      </div>
+      {% if detail.gl_details.form_numbers %}
+      <div class="policy-field"><dt>Endorsement forms</dt><dd><span class="is-mono">{{ detail.gl_details.form_numbers | join(', ') }}</span></dd></div>
+      {% endif %}
+    </dl>
+    {% if detail.gl_details.classifications %}
+    <div class="policy-table-scroll">
+      <table class="policy-detail-table">
+        <thead><tr><th scope="col">Class code</th><th scope="col">Description</th><th scope="col">Premium basis</th><th scope="col">Exposure</th><th scope="col">Location</th></tr></thead>
+        <tbody>
+          {% for row in detail.gl_details.classifications %}
+          <tr>
+            <td>{{ sections.value(row.class_code, mono=true) }}</td>
+            <td><strong>{{ row.description or '—' }}</strong></td>
+            <td class="is-muted">{{ sections.value(row.premium_basis) }}</td>
+            <td>{{ sections.value(row.exposure) }}</td>
+            <td class="is-muted">{{ sections.value(row.location_number) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="policy-card">
+    <p class="policy-card-empty">No General Liability details recorded yet.</p>
+  </div>
+  {% endif %}
+</section>

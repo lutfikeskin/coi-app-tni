@@ -754,9 +754,9 @@ def known():
     [
         ("commercial_auto", "already an enabled product"),
         ("personal_auto", "already an enabled product"),
+        ("general_liability", "already an enabled product"),
         ("unknown", "unscoped policy type"),
         ("bop", "legacy stub"),
-        ("general_liability", "legacy stub"),
         ("auto_liability", "coverage family value"),
         ("cargo", "coverage family value"),
     ],

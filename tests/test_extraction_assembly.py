@@ -290,6 +290,9 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
         "gl_occurrence_limit",
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
+        "gl_personal_adv_limit",
+        "gl_fire_damage_limit",
+        "gl_med_exp_limit",
     ]
 
 

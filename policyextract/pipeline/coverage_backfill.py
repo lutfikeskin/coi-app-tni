@@ -2,6 +2,7 @@
 
 import re
 
+from policyextract.catalog.types import CoverageFamily
 from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
 from policyextract.registry.capabilities import (
     GL_BACKFILL,
@@ -14,7 +15,15 @@ _AUTO_LIAB_CODES = (
     frozenset({"AUTO_LIAB_BI", "AUTO_LIAB_CSL", "AUTO_LIAB_PD"}) | _NON_TRUCKING_CODES
 )
 _UM_CODES = frozenset({"UM_BI", "UM_CSL", "UM_PD", "UIM_BI", "UIM_CSL", "UIM_PD"})
-_GL_CODES = frozenset({"GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS"})
+_GL_CODES = frozenset(
+    {
+        "GL_OCCURRENCE",
+        "GL_AGGREGATE",
+        "GL_PRODUCTS_COMP_OPS",
+        "GL_PERSONAL_ADV_INJURY",
+        "GL_DAMAGE_RENTED_PREMISES",
+    }
+)
 
 
 def _parse_split_liability(
@@ -150,7 +159,7 @@ def _derive_flat_targets(
                 )
 
     if "MED_PAY" not in have_codes:
-        v = flat.get("med_pay_limit")
+        v = flat.get("med_pay_limit") or flat.get("gl_med_exp_limit")
         amt = coerce_limit_int(v)
         v_str = str(v).strip().lower() if v is not None else ""
         if amt or v_str == "included":
@@ -158,7 +167,11 @@ def _derive_flat_targets(
                 "coverage_code": "MED_PAY",
                 "family": "medical_payments",
                 "limits": {"per_person": amt} if amt else {},
-                "_backfill_source": "policy.med_pay_limit",
+                "_backfill_source": (
+                    "policy.med_pay_limit"
+                    if flat.get("med_pay_limit") is not None
+                    else "policy.gl_med_exp_limit"
+                ),
             }
             if not amt and v_str == "included":
                 entry["limit_descriptor"] = "Included"
@@ -205,11 +218,19 @@ def _derive_flat_targets(
     slash_occurrence, slash_aggregate = parse_slash_limits(raw_gl_occ)
     raw_gl_aggregate = flat.get("gl_general_aggregate") or flat.get("general_liability_aggregate")
     raw_gl_products = flat.get("gl_products_completed_operations_aggregate")
+    raw_gl_personal_adv = flat.get("gl_personal_adv_limit")
+    raw_gl_fire_damage = flat.get("gl_fire_damage_limit")
     gl_eligible = (
         has_capability(policy_type, GL_BACKFILL)
         or (
             has_capability(policy_type, GL_BACKFILL_FROM_FLAT_LIMITS)
-            and bool(raw_gl_occ or raw_gl_aggregate or raw_gl_products)
+            and bool(
+                raw_gl_occ
+                or raw_gl_aggregate
+                or raw_gl_products
+                or raw_gl_personal_adv
+                or raw_gl_fire_damage
+            )
         )
         or bool(_GL_CODES.intersection(have_codes))
     )
@@ -249,6 +270,32 @@ def _derive_flat_targets(
                     "limits": {"aggregate": amt},
                     "limit_structure": "aggregate",
                     "_backfill_source": "policy.gl_products_completed_operations_aggregate",
+                }
+            )
+
+    if gl_eligible and "GL_PERSONAL_ADV_INJURY" not in have_codes:
+        amt = coerce_limit_int(raw_gl_personal_adv)
+        if amt:
+            out.append(
+                {
+                    "coverage_code": "GL_PERSONAL_ADV_INJURY",
+                    "family": CoverageFamily.GENERAL_LIABILITY,
+                    "limits": {"per_occurrence": amt},
+                    "limit_structure": "per_occurrence",
+                    "_backfill_source": "policy.gl_personal_adv_limit",
+                }
+            )
+
+    if gl_eligible and "GL_DAMAGE_RENTED_PREMISES" not in have_codes:
+        amt = coerce_limit_int(raw_gl_fire_damage)
+        if amt:
+            out.append(
+                {
+                    "coverage_code": "GL_DAMAGE_RENTED_PREMISES",
+                    "family": CoverageFamily.GENERAL_LIABILITY,
+                    "limits": {"per_occurrence": amt},
+                    "limit_structure": "per_occurrence",
+                    "_backfill_source": "policy.gl_fire_damage_limit",
                 }
             )
 

@@ -46,6 +46,8 @@ from policyextract.pipeline import cache_version
 from policyextract.pipeline.cache_version import POLICY_TYPE_ENUM
 from policyextract.products.commercial_auto import prompts as commercial_auto_prompts
 from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+from policyextract.products.general_liability import prompts as general_liability_prompts
+from policyextract.products.general_liability import schema as general_liability_schema
 from policyextract.products.personal_auto import prompts as personal_auto_prompts
 from policyextract.products.personal_auto import schema as personal_auto_schema
 from policyextract.products.product_profiles import registered_product_types
@@ -70,7 +72,10 @@ from tests.library.test_pipeline_replay import (
 )
 from tests.test_product_profiles import PARITY_HASHES_BY_PRODUCT, observed_parity_hashes
 
-OTHER_PRODUCT = {"personal_auto": "commercial_auto", "commercial_auto": "personal_auto"}
+OTHER_PRODUCTS: dict[str, tuple[str, ...]] = {
+    product: tuple(other for other in registered_product_types() if other != product)
+    for product in registered_product_types()
+}
 _MISSING = object()
 
 
@@ -247,6 +252,48 @@ def _commercial_auto_manifest(monkeypatch):
     ]
 
 
+def _general_liability_confidence_field(monkeypatch):
+    fields = general_liability_prompts.GENERAL_LIABILITY_CONFIDENCE_FIELDS
+    monkeypatch.setattr(
+        general_liability_prompts,
+        "GENERAL_LIABILITY_CONFIDENCE_FIELDS",
+        (*fields, "probe_field"),
+    )
+
+
+def _general_liability_scope_block(monkeypatch):
+    block = general_liability_prompts.GENERAL_LIABILITY_SCOPE_BLOCK
+    monkeypatch.setattr(
+        general_liability_prompts,
+        "GENERAL_LIABILITY_SCOPE_BLOCK",
+        block + "    - Probe line added to the General Liability scope.\n    ",
+    )
+
+
+def _general_liability_schema(monkeypatch):
+    properties = general_liability_schema.GENERAL_LIABILITY_POLICY_SCHEMA["properties"]
+    monkeypatch.setitem(
+        properties,
+        "general_liability",
+        {**properties["general_liability"], "description": "Probe GL details."},
+    )
+
+
+def _general_liability_manifest(monkeypatch):
+    changed = _edit_manifest(
+        monkeypatch, "general_liability", lambda m: _forbid_code(m, "GL_DAMAGE_RENTED_PREMISES")
+    )
+    assert changed == {
+        "POLICY_TYPE_CONSTRAINTS": ["general_liability"],
+        "COVERAGE_REGISTRY": [],
+        "COVERAGE_EXTRACTION_VOCABULARY": ["GL_DAMAGE_RENTED_PREMISES"],
+        "COVERAGE_ALIAS_MAP": [],
+    }
+    assert ontology_registry.POLICY_TYPE_CONSTRAINTS["general_liability"]["forbidden_codes"] == [
+        "GL_DAMAGE_RENTED_PREMISES"
+    ]
+
+
 # (edit, the edited product's parity-hash keys it must change)
 EDITS: dict[str, tuple[str, Callable, frozenset[str]]] = {
     "personal_auto prompt spec constant": (
@@ -284,6 +331,26 @@ EDITS: dict[str, tuple[str, Callable, frozenset[str]]] = {
         _commercial_auto_manifest,
         frozenset({"compact_registry"}),
     ),
+    "general_liability prompt spec constant": (
+        "general_liability",
+        _general_liability_confidence_field,
+        frozenset({"full_prompt_unpinned", "full_prompt_pinned_with_hint"}),
+    ),
+    "general_liability scope block": (
+        "general_liability",
+        _general_liability_scope_block,
+        frozenset({"full_prompt_unpinned", "full_prompt_pinned_with_hint"}),
+    ),
+    "general_liability schema": (
+        "general_liability",
+        _general_liability_schema,
+        frozenset({"full_policy_schema"}),
+    ),
+    "general_liability manifest usage": (
+        "general_liability",
+        _general_liability_manifest,
+        frozenset({"compact_registry"}),
+    ),
 }
 
 
@@ -316,15 +383,16 @@ def _differing_parity_keys(product: str) -> set[str]:
 
 
 def test_every_registered_product_has_edits_both_ways():
-    assert set(registered_product_types()) == set(OTHER_PRODUCT)
+    assert set(registered_product_types()) == set(OTHER_PRODUCTS)
     for product in registered_product_types():
         assert len(_edits_of(product)) >= 3, product
+        assert set(OTHER_PRODUCTS[product]) == set(registered_product_types()) - {product}
 
 
 @pytest.mark.parametrize("edit", sorted(EDITS))
 def test_one_product_edit_leaves_the_other_product_request_contract_unchanged(monkeypatch, edit):
     product, apply, expected_keys = EDITS[edit]
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     assert _differing_parity_keys(product) == set()
     stubs_before = _stub_request_values()
 
@@ -333,9 +401,10 @@ def test_one_product_edit_leaves_the_other_product_request_contract_unchanged(mo
 
     # Positive control: the edit reached the edited product's requests.
     assert _differing_parity_keys(product) == expected_keys
-    # Isolation: the other product's request contract is frozen.
-    assert observed_parity_hashes(other) == PARITY_HASHES_BY_PRODUCT[other]
-    if product == "personal_auto":
+    # Isolation: every other registered product's request contract is frozen.
+    for other in others:
+        assert observed_parity_hashes(other) == PARITY_HASHES_BY_PRODUCT[other]
+    if product != "commercial_auto":
         assert _stub_request_values() == stubs_before
 
 
@@ -348,11 +417,11 @@ def _apply_every_edit(monkeypatch, product: str) -> None:
     get_cached_registry_json.cache_clear()
 
 
-@pytest.mark.parametrize("product", sorted(OTHER_PRODUCT))
+@pytest.mark.parametrize("product", sorted(OTHER_PRODUCTS))
 def test_editing_one_product_leaves_every_frozen_value_of_the_other_unchanged(
     mock_db_session, replay_env, monkeypatch, product
 ):
-    other = OTHER_PRODUCT[product]
+    others = OTHER_PRODUCTS[product]
     _apply_every_edit(monkeypatch, product)
 
     # Positive control: one of the edited product's own cases no longer matches FROZEN,
@@ -361,10 +430,11 @@ def test_editing_one_product_leaves_every_frozen_value_of_the_other_unchanged(
     observed = _observed(_replay(mock_db_session, own_case))
     assert observed.requests != FROZEN[own_case].requests
 
-    # Isolation: every case of the other product still matches FROZEN, and its
+    # Isolation: every case of every other product still matches FROZEN, and its
     # request-contract hashes are unchanged.
-    assert replay_product_cases(mock_db_session, other, replay_env) == CASES_BY_PRODUCT[other]
-    assert observed_parity_hashes(other) == PARITY_HASHES_BY_PRODUCT[other]
+    for other in others:
+        assert replay_product_cases(mock_db_session, other, replay_env) == CASES_BY_PRODUCT[other]
+        assert observed_parity_hashes(other) == PARITY_HASHES_BY_PRODUCT[other]
 
 
 def test_the_edits_are_undone_after_each_test():
@@ -386,7 +456,7 @@ def test_the_policy_types_without_a_constraint_are_the_stub_listings():
         assert policy_type not in ontology_registry.POLICY_TYPE_CONSTRAINTS
 
 
-@pytest.mark.parametrize("product", sorted(OTHER_PRODUCT))
+@pytest.mark.parametrize("product", sorted(OTHER_PRODUCTS))
 def test_listing_a_new_code_in_a_product_leaves_the_policy_types_without_a_constraint_unchanged(
     monkeypatch, product
 ):

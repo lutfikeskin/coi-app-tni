@@ -116,10 +116,18 @@ def normalize_policy_data(
     }
     if reconcile_limits:
         reconcile_flat_limits_into_coverages(normalized)
+    from policyextract.model.from_payload import flatten_product_data_to_extensions
+
     extras_src = dict(extraction_result)
     extras_src["coverages"] = normalized["coverages"]
     extras_src["vehicles"] = vehicles
     extras_src["policy"] = normalized["policy"]
+    flattened_ext = flatten_product_data_to_extensions(extraction_result.get("product_data"))
+    explicit_ext = extraction_result.get("product_extensions")
+    if isinstance(explicit_ext, dict):
+        flattened_ext.update(copy.deepcopy(explicit_ext))
+    if flattened_ext:
+        extras_src["product_extensions"] = flattened_ext
     normalized["extraction_extras"] = build_extraction_extras_json(extras_src)
     return normalized
 
@@ -127,7 +135,10 @@ def normalize_policy_data(
 def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
     from core.canonical_policy.adapters import content_to_policy_projection
-    from policyextract.model.from_payload import content_from_normalized_payload
+    from policyextract.model.from_payload import (
+        content_from_normalized_payload,
+        flatten_product_data_to_extensions,
+    )
     from policyextract.pipeline.canonical import assign_sole_vehicle
 
     source = copy.deepcopy(extraction_result)
@@ -138,7 +149,11 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     adapt_extraction_coverages(source)
     assign_sole_vehicle(source.get("coverages"), source.get("vehicles"))
     normalized = normalize_policy_data(source, skip_nhtsa=True, reconcile_limits=False)
-    normalized["product_extensions"] = copy.deepcopy(source.get("product_extensions") or {})
+    merged_extensions = flatten_product_data_to_extensions(source.get("product_data"))
+    explicit_extensions = source.get("product_extensions")
+    if isinstance(explicit_extensions, dict):
+        merged_extensions.update(copy.deepcopy(explicit_extensions))
+    normalized["product_extensions"] = merged_extensions
     if existing is not None:
         normalized["additional_interests"] = [
             {"name": row.name, "address": row.address, "interest_type": row.interest_type}

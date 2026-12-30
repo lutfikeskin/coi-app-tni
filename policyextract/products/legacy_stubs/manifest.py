@@ -27,8 +27,6 @@ coverage behaviour so the generated views stay identical:
 from __future__ import annotations
 
 from policyextract.catalog.types import (
-    CoverageFamily,
-    LegacyConstraint,
     ProductManifest,
     read_version_file,
 )
@@ -59,23 +57,6 @@ _UNSCOPED_VOCABULARY = (
 )
 
 MANIFESTS = (
-    ProductManifest(
-        product_id="general_liability",
-        version=VERSION,
-        status="legacy_stub",
-        capabilities=frozenset(
-            {"coi_general_liability_line", "gl_backfill", "gl_flat_limit_repair"}
-        ),
-        schema_family=_SCHEMA_FAMILY,
-        composition="monoline",
-        legacy_constraint=LegacyConstraint(
-            allowed_families=(
-                CoverageFamily.GENERAL_LIABILITY,
-                CoverageFamily.MEDICAL_PAYMENTS,
-            ),
-        ),
-        legacy_vocabulary_codes=_GENERAL_LIABILITY_VOCABULARY,
-    ),
     ProductManifest(
         product_id="bop",
         version=VERSION,

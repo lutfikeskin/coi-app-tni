@@ -59,10 +59,16 @@ def test_memo_schedule_cgl_collapsed_text_yields_aggregate_limits():
     assert limits["gl_occurrence_limit"] == "$1,000,000"
     assert limits["gl_general_aggregate"] == "$2,000,000"
     assert limits["gl_products_completed_operations_aggregate"] == "$2,000,000"
+    assert limits["gl_personal_adv_limit"] == "$1,000,000"
+    assert limits["gl_fire_damage_limit"] == "$100,000"
+    assert limits["gl_med_exp_limit"] == "$5,000"
     assert [row["field"] for row in limits["_audit"]] == [
         "gl_occurrence_limit",
         "gl_general_aggregate",
         "gl_products_completed_operations_aggregate",
+        "gl_personal_adv_limit",
+        "gl_fire_damage_limit",
+        "gl_med_exp_limit",
     ]
 
 
@@ -74,7 +80,35 @@ def test_kimpho_geico_collapsed_headers_yield_gl_aggregates():
     assert limits["gl_occurrence_limit"] == "$1,000,000"
     assert limits["gl_general_aggregate"] == "$1,000,000"
     assert limits["gl_products_completed_operations_aggregate"] == "$1,000,000"
+    assert limits["gl_personal_adv_limit"] == "$1,000,000"
+    assert limits["gl_fire_damage_limit"] == "$100,000"
+    assert limits["gl_med_exp_limit"] == "$5,000"
     assert "gl_occurrence_limit" in {row["field"] for row in limits["_audit"]}
+
+
+def test_gl_flat_limits_does_not_steal_neighbor_amount_when_preceding_limit_is_excluded():
+    processor = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Each Occurrence Limit $1,000,000",
+                    "Personal & Advertising Injury Limit Excluded",
+                    "Damage to Premises Rented to You Limit $100,000",
+                    "Medical Expense Limit Excluded",
+                    "General Aggregate Limit $2,000,000",
+                ]
+            )
+        ]
+    )
+
+    limits = extract_general_liability_flat_limits(processor, "general_liability")
+
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+    assert limits["gl_fire_damage_limit"] == "$100,000"
+    assert "gl_personal_adv_limit" not in limits
+    assert "gl_med_exp_limit" not in limits
 
 
 def test_apply_gl_flat_repairs_ambiguous_multi_policy_skips_all_writes():

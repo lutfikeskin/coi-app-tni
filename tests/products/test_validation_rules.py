@@ -53,12 +53,12 @@ VIN_B = "2T1BURHE5JC000001"
 SHORT_VIN = "AB12345"
 LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate")
 
-# Re-frozen after CA-8: Commercial Auto MISSING_CARRIER_NAME, full-policy
-# EMPTY_COVERAGES, VIN_CHECK_DIGIT_MISMATCH, SYNTHETIC_VIN, INVALID_LIMIT_ORDER,
-# multi-policy COI MULTIPLE_POLICIES_DETECTED, and grounding/signal/premium/scanned gates.
+# Re-frozen after CA-12: catalog 1.1.0 added GL_PERSONAL_ADV_INJURY and
+# GL_DAMAGE_RENTED_PREMISES (admitted by commercial_auto per Decision #4),
+# extending the matrix over COVERAGE_REGISTRY.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "9e0100f701692bb6e6787e3b4c889a9d660ee73cf90f4911a6c847ec23faba06",
-    "personal_auto": "7397aee0a61ea55a0d57d1882c429706901157c6ab627fcb98c8b3ffa4557f63",
+    "commercial_auto": "2d75211d77bc83dab3fc1f78cc80e89f47822598d796f7feccfa76ef19a975c4",
+    "personal_auto": "a12d09d9e7babd4b90802a9d4596e9e0b91863263c490a61dc5f60b97304feb4",
 }
 
 

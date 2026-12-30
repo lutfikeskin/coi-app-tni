@@ -155,7 +155,7 @@ ALLOWED: dict[tuple[str, str], tuple[dict[str, int], str]] = {
         _RENTAL_LOOKUP,
     ),
     ("registry/__init__.py", "default_manifest_sources"): (
-        {"commercial_auto": 1, "personal_auto": 1},
+        {"commercial_auto": 1, "general_liability": 1, "personal_auto": 1},
         _DISCOVERY,
     ),
     ("validation/personal_auto.py", "<module>"): (

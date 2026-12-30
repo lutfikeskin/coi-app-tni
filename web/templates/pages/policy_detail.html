@@ -21,13 +21,36 @@
       <div class="policy-main">
         {% if edit_mode %}{% include "fragments/policy_details_editor.html" %}{% else %}{% include "fragments/policy_details_read.html" %}{% endif %}
         {% if coverage_edit_mode %}{% include "fragments/policy_coverages_editor.html" %}{% else %}{% include "fragments/policy_coverages_read.html" %}{% endif %}
-        {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include "fragments/policy_vehicles_read.html" %}{% endif %}
+        {% if detail.gl_details %}{% include "fragments/policy_gl_details_read.html" %}{% endif %}
+        {% if vehicle_edit_mode %}
+          {% include "fragments/policy_vehicles_editor.html" %}
+        {% elif detail.hide_empty_auto_schedules %}
+          {% if detail.vehicle_rows %}
+          <details class="policy-collapsible-section">
+            <summary>Vehicles ({{ detail.vehicle_rows | length }})</summary>
+            {% include "fragments/policy_vehicles_read.html" %}
+          </details>
+          {% endif %}
+        {% else %}
+          {% include "fragments/policy_vehicles_read.html" %}
+        {% endif %}
       </div>
       <div class="policy-side">
         {% if cancellation %}{% include "fragments/policy_cancellation_card.html" %}{% endif %}
         {% with contact=detail.servicing_contact, assignment_href=detail.assignment_href %}{% include "fragments/policy_servicing_contact_card.html" %}{% endwith %}
         {% if detail.bitrix %}{% with bitrix=detail.bitrix %}{% include "fragments/policy_bitrix_card.html" %}{% endwith %}{% endif %}
-        {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include "fragments/policy_drivers_read.html" %}{% endif %}
+        {% if driver_edit_mode %}
+          {% include "fragments/policy_drivers_editor.html" %}
+        {% elif detail.hide_empty_auto_schedules %}
+          {% if detail.driver_rows %}
+          <details class="policy-collapsible-section">
+            <summary>Drivers ({{ detail.driver_rows | length }})</summary>
+            {% include "fragments/policy_drivers_read.html" %}
+          </details>
+          {% endif %}
+        {% else %}
+          {% include "fragments/policy_drivers_read.html" %}
+        {% endif %}
         {% if interest_edit_mode %}{% include "fragments/policy_interests_editor.html" %}{% else %}{% include "fragments/policy_interests_read.html" %}{% endif %}
       </div>
     </div>

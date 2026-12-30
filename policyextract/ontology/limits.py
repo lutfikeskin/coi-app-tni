@@ -27,11 +27,23 @@ from policyextract.ontology.registry import (
     summarize_reefer,
     summarize_um_uim,
 )
+from policyextract.registry.capabilities import COI_GENERAL_LIABILITY_LINE, has_capability
 
 GL_FLAT_REPAIR_FIELDS = (
     "gl_occurrence_limit",
     "gl_general_aggregate",
     "gl_products_completed_operations_aggregate",
+    "gl_personal_adv_limit",
+    "gl_fire_damage_limit",
+    "gl_med_exp_limit",
+)
+
+_OPTIONAL_GL_SUBLIMIT_FLAT_KEYS = frozenset(
+    {
+        "gl_personal_adv_limit",
+        "gl_fire_damage_limit",
+        "gl_med_exp_limit",
+    }
 )
 
 FLAT_LIMIT_POLICY_KEYS = (
@@ -105,6 +117,9 @@ class PolicyLimitView:
     general_liability: LimitSlot = field(default_factory=LimitSlot)
     gl_general_aggregate: LimitSlot = field(default_factory=LimitSlot)
     gl_products_completed_operations: LimitSlot = field(default_factory=LimitSlot)
+    gl_personal_adv: LimitSlot = field(default_factory=LimitSlot)
+    gl_fire_damage: LimitSlot = field(default_factory=LimitSlot)
+    gl_med_exp: LimitSlot = field(default_factory=LimitSlot)
     um_uim: LimitSlot = field(default_factory=LimitSlot)
     med_pay: LimitSlot = field(default_factory=LimitSlot)
     pip: LimitSlot = field(default_factory=LimitSlot)
@@ -225,6 +240,18 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
     products_aggregate = _best_coverage_limit(covs, "GL_PRODUCTS_COMP_OPS", "aggregate")
     if products_aggregate is not None:
         view.gl_products_completed_operations = LimitSlot(amount=products_aggregate)
+    elif products_descriptor := _first_coverage_descriptor(covs, "GL_PRODUCTS_COMP_OPS"):
+        view.gl_products_completed_operations = LimitSlot(descriptor=products_descriptor)
+    gl_personal_adv = _best_coverage_limit(covs, "GL_PERSONAL_ADV_INJURY", "per_occurrence")
+    if gl_personal_adv is not None:
+        view.gl_personal_adv = LimitSlot(amount=gl_personal_adv)
+    elif personal_adv_descriptor := _first_coverage_descriptor(covs, "GL_PERSONAL_ADV_INJURY"):
+        view.gl_personal_adv = LimitSlot(descriptor=personal_adv_descriptor)
+    gl_fire_damage = _best_coverage_limit(covs, "GL_DAMAGE_RENTED_PREMISES", "per_occurrence")
+    if gl_fire_damage is not None:
+        view.gl_fire_damage = LimitSlot(amount=gl_fire_damage)
+    elif fire_damage_descriptor := _first_coverage_descriptor(covs, "GL_DAMAGE_RENTED_PREMISES"):
+        view.gl_fire_damage = LimitSlot(descriptor=fire_damage_descriptor)
 
     cargo_struct = summarize_cargo(covs)
     if cargo_struct:
@@ -252,6 +279,18 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
             view.med_pay = LimitSlot(descriptor="Included")
         else:
             view.med_pay = LimitSlot(amount=coerce_limit_int(med_text))
+
+    is_gl_policy = view.has_general_liability or has_capability(
+        getattr(policy, "policy_type", None), COI_GENERAL_LIABILITY_LINE
+    )
+    if is_gl_policy:
+        if view.med_pay.has_value():
+            view.gl_med_exp = LimitSlot(
+                amount=view.med_pay.amount,
+                descriptor=view.med_pay.descriptor,
+            )
+        elif med_descriptor := _first_coverage_descriptor(covs, "MED_PAY"):
+            view.gl_med_exp = LimitSlot(descriptor=med_descriptor)
 
     pip_text = summarize_pip(covs)
     if pip_text:
@@ -283,6 +322,16 @@ def _best_coverage_limit(covs: list[dict], coverage_code: str, limit_key: str) -
         if amount is not None:
             values.append(amount)
     return max(values) if values else None
+
+
+def _first_coverage_descriptor(covs: list[dict], coverage_code: str) -> str | None:
+    for coverage in covs:
+        if coverage.get("coverage_code") != coverage_code:
+            continue
+        descriptor = str(coverage.get("limit_descriptor") or "").strip()
+        if descriptor:
+            return descriptor
+    return None
 
 
 def numeric_limit_amount(slot: LimitSlot) -> float:
@@ -338,8 +387,21 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     gl_products_text = (
         format_currency(view.gl_products_completed_operations.amount)
         if view.gl_products_completed_operations.amount is not None
-        else ""
+        else (view.gl_products_completed_operations.descriptor or "")
     )
+    gl_personal_adv_text = (
+        format_currency(view.gl_personal_adv.amount)
+        if view.gl_personal_adv.amount is not None
+        else (view.gl_personal_adv.descriptor or "")
+    )
+    gl_fire_damage_text = (
+        format_currency(view.gl_fire_damage.amount)
+        if view.gl_fire_damage.amount is not None
+        else (view.gl_fire_damage.descriptor or "")
+    )
+    gl_med_exp_text = format_med_pay_display(
+        view.gl_med_exp.amount, view.gl_med_exp.descriptor
+    ) or (view.gl_med_exp.descriptor or "")
 
     cargo_text = format_currency(view.cargo.amount) if view.cargo.amount is not None else ""
     cargo_ded_text = (
@@ -383,6 +445,9 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "gl_occurrence_limit": gl_occurrence_text or "",
         "gl_general_aggregate": gl_aggregate_text,
         "gl_products_completed_operations_aggregate": gl_products_text,
+        "gl_personal_adv_limit": gl_personal_adv_text,
+        "gl_fire_damage_limit": gl_fire_damage_text,
+        "gl_med_exp_limit": gl_med_exp_text,
         "cargo_limit": cargo_text,
         "cargo_deductible": cargo_ded_text,
         "reefer_limit": reefer_text,
@@ -415,6 +480,14 @@ def apply_derived_limit_display(policy: dict, coverages: list) -> None:
         if key not in derived:
             continue
         new_val = derived[key]
+        # Keep non-GL policies clean of optional empty GL sub-limit flat keys.
+        if (
+            key in _OPTIONAL_GL_SUBLIMIT_FLAT_KEYS
+            and not new_val
+            and not derived.get("has_general_liability")
+            and key not in policy
+        ):
+            continue
         # VIN-scoped physical-damage rows should not blank cargo/reefer/GL flats
         # that were repaired onto the policy dict but are not yet coverage rows.
         if not new_val and _flat_limit_text(policy.get(key)):

@@ -2586,9 +2586,9 @@ def test_run_without_product_keeps_the_whole_corpus_and_shared_baseline(tmp_path
     assert "baseline_status" not in report
 
 
-@pytest.mark.parametrize("product", ["bop", "general_liability", "unknown", "no_such_product"])
+@pytest.mark.parametrize("product", ["bop", "umbrella", "unknown", "no_such_product"])
 def test_product_option_refuses_unregistered_products(tmp_path, monkeypatch, capsys, product):
-    # Legacy stubs (bop, general_liability, unknown) are not product modules.
+    # Legacy stubs (bop, umbrella, unknown) are not product modules.
     _readiness_env(monkeypatch, tmp_path)
 
     with pytest.raises(SystemExit) as exited:

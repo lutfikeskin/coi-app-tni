@@ -117,9 +117,16 @@ def test_full_policy_prompt_scopes_general_liability_instructions():
         scoped_policy_type="general_liability",
     )
 
-    assert "--- LIABILITY POLICY DETAILS ---" in prompt
-    assert "Extract vehicles/drivers only when a schedule is actually present" in prompt
+    assert "--- GENERAL LIABILITY POLICY DETAILS ---" in prompt
+    assert "GL_PERSONAL_ADV_INJURY" in prompt
     assert "covered auto designation symbols" not in prompt
+
+    bop_prompt = get_extract_all_prompt(
+        "{}",
+        scoped_policy_type="bop",
+    )
+    assert "--- LIABILITY POLICY DETAILS ---" in bop_prompt
+    assert "Extract vehicles/drivers only when a schedule is actually present" in bop_prompt
 
 
 def test_full_policy_schema_allows_general_liability_limit_requested_by_prompt():

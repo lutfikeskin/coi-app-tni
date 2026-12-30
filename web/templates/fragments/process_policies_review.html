@@ -311,8 +311,171 @@
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
         {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
-        {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
-        {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
+
+        {% if review.gl_details %}
+        <section id="review-gl-details" class="review-data-section" aria-labelledby="review-gl-details-heading" data-gl-details-editor>
+          <div class="section-heading">
+            <h3 id="review-gl-details-heading">General Liability Details</h3>
+          </div>
+          <input type="hidden" name="gl_details_present" value="1">
+          <div class="review-field-list">
+            <div class="review-field{% if review.gl_details.errors.get('coverage_trigger') %} has-error{% endif %}">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-coverage-trigger">Coverage trigger</label>
+              </div>
+              <select id="review-gl-coverage-trigger" class="review-field-input" name="gl_details.coverage_trigger">
+                <option value="">Not specified</option>
+                <option value="occurrence" {% if review.gl_details.coverage_trigger == 'occurrence' %}selected{% endif %}>Occurrence</option>
+                <option value="claims_made" {% if review.gl_details.coverage_trigger == 'claims_made' %}selected{% endif %}>Claims-Made</option>
+                <option value="unknown" {% if review.gl_details.coverage_trigger == 'unknown' %}selected{% endif %}>Unknown</option>
+              </select>
+              {% if review.gl_details.errors.get('coverage_trigger') %}<span class="field-error" role="alert">{{ review.gl_details.errors['coverage_trigger'] }}</span>{% endif %}
+            </div>
+            <div class="review-field{% if review.gl_details.errors.get('retroactive_date') %} has-error{% endif %}">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-retroactive-date">Retroactive date</label>
+              </div>
+              <input id="review-gl-retroactive-date" class="review-field-input" type="date" name="gl_details.retroactive_date" value="{{ review.gl_details.retroactive_date }}" placeholder="Claims-made only">
+              {% if review.gl_details.errors.get('retroactive_date') %}<span class="field-error" role="alert">{{ review.gl_details.errors['retroactive_date'] }}</span>{% endif %}
+            </div>
+            <div class="review-field{% if review.gl_details.errors.get('aggregate_applies_per') %} has-error{% endif %}">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-aggregate-per">Aggregate applies per</label>
+              </div>
+              <select id="review-gl-aggregate-per" class="review-field-input" name="gl_details.aggregate_applies_per">
+                <option value="">Not specified</option>
+                <option value="policy" {% if review.gl_details.aggregate_applies_per == 'policy' %}selected{% endif %}>Policy</option>
+                <option value="project" {% if review.gl_details.aggregate_applies_per == 'project' %}selected{% endif %}>Project</option>
+                <option value="location" {% if review.gl_details.aggregate_applies_per == 'location' %}selected{% endif %}>Location</option>
+                <option value="other" {% if review.gl_details.aggregate_applies_per == 'other' %}selected{% endif %}>Other</option>
+                <option value="unknown" {% if review.gl_details.aggregate_applies_per == 'unknown' %}selected{% endif %}>Unknown</option>
+              </select>
+            </div>
+            <div class="review-field">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-aggregate-other">Aggregate other text</label>
+              </div>
+              <input id="review-gl-aggregate-other" class="review-field-input" type="text" name="gl_details.aggregate_applies_other_text" value="{{ review.gl_details.aggregate_applies_other_text }}" placeholder="When aggregate applies per Other">
+            </div>
+            <div class="review-field">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-deductible-type">Deductible / SIR type</label>
+              </div>
+              <select id="review-gl-deductible-type" class="review-field-input" name="gl_details.deductible_or_sir_type">
+                <option value="">Not specified</option>
+                <option value="deductible" {% if review.gl_details.deductible_or_sir_type == 'deductible' %}selected{% endif %}>Deductible</option>
+                <option value="sir" {% if review.gl_details.deductible_or_sir_type == 'sir' %}selected{% endif %}>Self-Insured Retention (SIR)</option>
+                <option value="none" {% if review.gl_details.deductible_or_sir_type == 'none' %}selected{% endif %}>None</option>
+                <option value="unknown" {% if review.gl_details.deductible_or_sir_type == 'unknown' %}selected{% endif %}>Unknown</option>
+              </select>
+            </div>
+            <div class="review-field{% if review.gl_details.errors.get('deductible_or_sir_amount') %} has-error{% endif %}">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-deductible-amount">Deductible / SIR amount</label>
+              </div>
+              <input id="review-gl-deductible-amount" class="review-field-input" type="text" name="gl_details.deductible_or_sir_amount" value="{{ review.gl_details.deductible_or_sir_amount }}" placeholder="Not extracted">
+              {% if review.gl_details.errors.get('deductible_or_sir_amount') %}<span class="field-error" role="alert">{{ review.gl_details.errors['deductible_or_sir_amount'] }}</span>{% endif %}
+            </div>
+            <div class="review-field">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-deductible-basis">Deductible / SIR basis</label>
+              </div>
+              <select id="review-gl-deductible-basis" class="review-field-input" name="gl_details.deductible_or_sir_basis">
+                <option value="">Not specified</option>
+                <option value="per_occurrence" {% if review.gl_details.deductible_or_sir_basis == 'per_occurrence' %}selected{% endif %}>Per Occurrence</option>
+                <option value="per_claim" {% if review.gl_details.deductible_or_sir_basis == 'per_claim' %}selected{% endif %}>Per Claim</option>
+                <option value="unknown" {% if review.gl_details.deductible_or_sir_basis == 'unknown' %}selected{% endif %}>Unknown</option>
+              </select>
+            </div>
+            <div class="review-field">
+              <div class="review-field-head">
+                <label class="review-field-label" for="review-gl-form-numbers">Endorsement form numbers</label>
+              </div>
+              <input id="review-gl-form-numbers" class="review-field-input" type="text" name="gl_details.endorsement_form_numbers" value="{{ review.gl_details.form_numbers }}" placeholder="e.g. CG 20 10, CG 24 04">
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-ai-ongoing">
+                <input id="review-gl-ai-ongoing" type="checkbox" name="gl_details.endorsement_additional_insured_ongoing_ops" value="1" {% if review.gl_details.additional_insured_ongoing_ops %}checked{% endif %}>
+                <span class="review-field-label">Additional Insured (Ongoing Ops)</span>
+              </label>
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-ai-completed">
+                <input id="review-gl-ai-completed" type="checkbox" name="gl_details.endorsement_additional_insured_completed_ops" value="1" {% if review.gl_details.additional_insured_completed_ops %}checked{% endif %}>
+                <span class="review-field-label">Additional Insured (Completed Ops)</span>
+              </label>
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-pnc">
+                <input id="review-gl-pnc" type="checkbox" name="gl_details.endorsement_primary_and_noncontributory" value="1" {% if review.gl_details.primary_and_noncontributory %}checked{% endif %}>
+                <span class="review-field-label">Primary &amp; Noncontributory</span>
+              </label>
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-wos">
+                <input id="review-gl-wos" type="checkbox" name="gl_details.endorsement_waiver_of_subrogation" value="1" {% if review.gl_details.waiver_of_subrogation %}checked{% endif %}>
+                <span class="review-field-label">Waiver of Subrogation</span>
+              </label>
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-per-project">
+                <input id="review-gl-per-project" type="checkbox" name="gl_details.endorsement_per_project_aggregate" value="1" {% if review.gl_details.per_project_aggregate %}checked{% endif %}>
+                <span class="review-field-label">Per-Project Aggregate</span>
+              </label>
+            </div>
+            <div class="review-field review-field-checkbox">
+              <label class="review-field-checkbox-control" for="review-gl-per-location">
+                <input id="review-gl-per-location" type="checkbox" name="gl_details.endorsement_per_location_aggregate" value="1" {% if review.gl_details.per_location_aggregate %}checked{% endif %}>
+                <span class="review-field-label">Per-Location Aggregate</span>
+              </label>
+            </div>
+          </div>
+          {% if review.gl_details.classifications %}
+          <div class="review-gl-classifications">
+            <h4>Classifications</h4>
+            <table class="data-table">
+              <thead><tr><th scope="col">Class code</th><th scope="col">Description</th><th scope="col">Basis</th><th scope="col">Exposure</th><th scope="col">Loc</th></tr></thead>
+              <tbody>
+                {% for item in review.gl_details.classifications %}
+                <tr>
+                  <td>{{ item.class_code or '—' }}</td>
+                  <td>{{ item.description or '—' }}</td>
+                  <td>{{ item.premium_basis or '—' }}</td>
+                  <td>{{ item.exposure or '—' }}</td>
+                  <td>{{ item.location_number or '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </section>
+        {% endif %}
+
+        {% if review.vehicle_editor %}
+          {% if review.hide_empty_auto_schedules %}
+            {% if review.vehicle_editor.rows %}
+            <details class="review-collapsible-schedule">
+              <summary>Vehicles ({{ review.vehicle_editor.rows | length }})</summary>
+              {{ review_vehicle_editor(review.vehicle_editor) }}
+            </details>
+            {% endif %}
+          {% else %}
+            {{ review_vehicle_editor(review.vehicle_editor) }}
+          {% endif %}
+        {% endif %}
+        {% if review.driver_editor %}
+          {% if review.hide_empty_auto_schedules %}
+            {% if review.driver_editor.rows %}
+            <details class="review-collapsible-schedule">
+              <summary>Drivers ({{ review.driver_editor.rows | length }})</summary>
+              {{ review_driver_editor(review.driver_editor) }}
+            </details>
+            {% endif %}
+          {% else %}
+            {{ review_driver_editor(review.driver_editor) }}
+          {% endif %}
+        {% endif %}
         {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
         {% if review.has_existing_policy %}
         <p class="form-notice">Existing additional interests are preserved when replacing this policy.</p>
@@ -358,8 +521,24 @@
       <div class="review-action-bar"><a class="secondary-button" href="/policies/process">Back to queue</a></div>
       {% endif %}
 
+      {% if not review.can_save and review.gl_details %}
+      <section id="review-gl-details" class="review-data-section" aria-labelledby="review-gl-details-readonly-heading">
+        <div class="section-heading"><h3 id="review-gl-details-readonly-heading">General Liability Details</h3></div>
+        <dl class="record-grid">
+          <div><dt>Coverage trigger</dt><dd>{{ review.gl_details.coverage_trigger or '—' }}</dd></div>
+          {% if review.gl_details.retroactive_date %}<div><dt>Retroactive date</dt><dd>{{ review.gl_details.retroactive_date }}</dd></div>{% endif %}
+          <div><dt>Aggregate applies per</dt><dd>{{ review.gl_details.aggregate_applies_per or '—' }}</dd></div>
+          <div><dt>Deductible / SIR</dt><dd>{{ review.gl_details.deductible_or_sir_type or '—' }}{% if review.gl_details.deductible_or_sir_amount %} · ${{ review.gl_details.deductible_or_sir_amount }}{% endif %}</dd></div>
+          {% if review.gl_details.form_numbers %}<div><dt>Endorsement forms</dt><dd>{{ review.gl_details.form_numbers }}</dd></div>{% endif %}
+        </dl>
+      </section>
+      {% endif %}
       {% if not review.can_save or (review.coverage_editor and review.coverage_editor.blocked_reason) %}{% set table = review.coverage_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
-      {% if not review.can_save %}{% set table = review.vehicle_table %}{% include "fragments/process_policies_review_table.html" %}{% set table = review.driver_table %}{% include "fragments/process_policies_review_table.html" %}{% set table = review.interest_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
+      {% if not review.can_save %}
+        {% if not review.hide_empty_auto_schedules or review.vehicle_table.rows %}{% set table = review.vehicle_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
+        {% if not review.hide_empty_auto_schedules or review.driver_table.rows %}{% set table = review.driver_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}
+        {% set table = review.interest_table %}{% include "fragments/process_policies_review_table.html" %}
+      {% endif %}
     </div>
   </div>
   {% endif %}

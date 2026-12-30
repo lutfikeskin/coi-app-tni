@@ -503,14 +503,22 @@ def test_default_registry_covers_every_classifier_policy_type_once():
     built = default_registry()
     assert tuple(m.product_id for m in built.manifests) == POLICY_TYPE_ENUM
     assert built.enabled_product_ids() == registered_product_types()
-    assert built.enabled_product_ids() == ("personal_auto", "commercial_auto")
-    assert built.catalog_version == CATALOG_VERSION == "1.0.0"
-    assert parse_semver(CATALOG_VERSION) == (1, 0, 0)
+    assert built.enabled_product_ids() == (
+        "personal_auto",
+        "commercial_auto",
+        "general_liability",
+    )
+    assert built.catalog_version == CATALOG_VERSION == "1.1.0"
+    assert parse_semver(CATALOG_VERSION) == (1, 1, 0)
 
 
 def test_production_products_start_at_version_1_0_0():
     built = default_registry()
-    expected = {"personal_auto": "1.0.0", "commercial_auto": "1.1.0"}
+    expected = {
+        "personal_auto": "1.0.0",
+        "commercial_auto": "1.1.0",
+        "general_liability": "1.0.0",
+    }
     for product_id, version in expected.items():
         assert built.manifest(product_id).version == version
         package_dir = LIBRARY_ROOT / "products" / product_id
@@ -565,6 +573,7 @@ def test_manifests_import_only_the_catalog_types():
     files = _manifest_files()
     assert {path.parent.name for path in files} == {
         "commercial_auto",
+        "general_liability",
         "personal_auto",
         "legacy_stubs",
     }

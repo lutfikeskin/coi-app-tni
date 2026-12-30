@@ -38,6 +38,7 @@ from core.application.extraction_review import (
     build_manual_entry_policy_payload,
     parse_manual_entry_form,
     parse_review_collection_overrides,
+    parse_review_gl_details_form,
 )
 from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError
@@ -81,9 +82,10 @@ _COLLECTION_MARKERS = frozenset(
         "drivers_present",
         "coverages_present",
         "interests_present",
+        "gl_details_present",
     }
 )
-_COLLECTION_PREFIXES = ("vehicles.", "drivers.", "coverages.", "interests.")
+_COLLECTION_PREFIXES = ("vehicles.", "drivers.", "coverages.", "interests.", "gl_details.")
 _FORM_RESERVED = frozenset(
     {
         "_csrf",
@@ -842,12 +844,14 @@ async def process_policies_job_review_draft(
     form = await request.form()
     overrides = None
     collections = None
+    product_extensions = None
     expected_state_token = str(form.get("expected_state_token") or "").strip()
     autosave = is_htmx_request(request) and hx_target_id(request) == "process-policies-draft-notice"
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
         overrides = _policy_overrides_from_form(form, ignore_htmx_autosave_internal_keys=True)
         collections = _collection_overrides_from_form(form)
+        product_extensions = parse_review_gl_details_form(form)
         match_meta = _match_meta_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
             review = request.app.state.runtime.extraction_jobs(
@@ -861,6 +865,7 @@ async def process_policies_job_review_draft(
                 replace_legacy_limit_edits=str(form.get("replace_legacy_limit_edits") or "") == "1",
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
+                product_extension_overrides=product_extensions,
                 match_meta=match_meta or None,
             )
             uow.commit()
@@ -875,6 +880,7 @@ async def process_policies_job_review_draft(
                 job_uuid,
                 policy_overrides=overrides,
                 collection_overrides=collections,
+                product_extension_overrides=product_extensions,
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         return _review_page(
@@ -989,6 +995,7 @@ async def process_policies_job_save(
         )
     overrides = _policy_overrides_from_form(form)
     collections = _collection_overrides_from_form(form)
+    product_extensions = None
     match_meta = _match_meta_from_form(form)
     related_policy_id, relationship_type = _relationship_from_form(form)
     confirm_customer_id = match_meta.get("confirm_customer_id")
@@ -1023,6 +1030,7 @@ async def process_policies_job_save(
     if is_fast_save:
         expected_draft_version = 0
     try:
+        product_extensions = parse_review_gl_details_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
             result = request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
@@ -1032,6 +1040,7 @@ async def process_policies_job_save(
                     idempotency_key=idempotency_key,
                     policy_overrides=overrides or None,
                     collection_overrides=collections,
+                    product_extension_overrides=product_extensions,
                     duplicate_action=duplicate_action,
                     confirm_existing_update=confirm_existing_update,
                     review_identity=ReviewIdentityDecision(
@@ -1059,6 +1068,7 @@ async def process_policies_job_save(
                 job_uuid,
                 policy_overrides=overrides,
                 collection_overrides=collections,
+                product_extension_overrides=product_extensions,
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         status_code = (

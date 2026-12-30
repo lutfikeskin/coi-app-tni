@@ -124,6 +124,7 @@ class PolicyPersistenceService:
             "extraction_audit",
             "compliance",
             "field_evidence",
+            "product_data",
         }
     )
 

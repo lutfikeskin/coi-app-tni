@@ -11,7 +11,7 @@ from policyextract.ontology.limits import (
     derive_legacy_gl_flat_fields,
     has_general_liability_from_flat,
 )
-from policyextract.ontology.normalization import parse_slash_limits
+from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
 from policyextract.registry.capabilities import GL_FLAT_LIMIT_REPAIR, has_capability
 
 from .coverage_text_candidates import _money_value, _page_lines
@@ -19,6 +19,9 @@ from .memo_text import normalize_memo_collapsed_text
 
 _SECTION_START_RE = re.compile(
     r"\b("
+    r"commercial\s+general\s+liability\s+declarations|"
+    r"general\s+liability\s+declarations|"
+    r"cgl\s+declarations|"
     r"commercial\s+general\s+liability\s+coverage\s+part|"
     r"limited\s+general\s+liability|"
     r"schedule\s+of\s+commercial\s+general\s+liability|"
@@ -50,6 +53,28 @@ _LABEL_PATTERNS = (
         re.compile(
             r"products?\s*(?:/|-|\s+)\s*completed\s+operations\s+aggregate"
             r"(?:\s+limit)?",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "gl_personal_adv_limit",
+        re.compile(
+            r"personal\s*(?:&|and)\s*adv(?:ertising)?\s*injury(?:\s+limit)?",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "gl_fire_damage_limit",
+        re.compile(
+            r"(?:damage\s+to\s+(?:premises\s+)?rented\s+(?:to\s+you|premises)|"
+            r"fire\s+(?:damage|legal\s+liability))(?:\s*\([^)]*\))?(?:\s+limit)?",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "gl_med_exp_limit",
+        re.compile(
+            r"med(?:ical)?\s+exp(?:ense)?(?:\s*\([^)]*\))?(?:\s+limit)?",
             flags=re.IGNORECASE,
         ),
     ),
@@ -125,6 +150,18 @@ def _record_limit(
     )
 
 
+_DOLLAR_AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.\d{2})?)")
+
+
+def _all_dollar_amounts(text: str) -> list[int]:
+    values: list[int] = []
+    for match in _DOLLAR_AMOUNT_RE.finditer(text or ""):
+        amount = coerce_limit_int(match.group(1))
+        if amount is not None:
+            values.append(amount)
+    return values
+
+
 def _extract_labeled_limits(
     out: dict[str, Any],
     audit: list[dict[str, Any]],
@@ -132,20 +169,65 @@ def _extract_labeled_limits(
     text: str,
     page_index: int,
 ) -> None:
+    matches: list[tuple[int, int, str]] = []
     for field, pattern in _LABEL_PATTERNS:
-        if field in out:
-            continue
         match = pattern.search(text)
-        if not match:
+        if match:
+            matches.append((match.start(), match.end(), field))
+    if not matches:
+        return
+    matches.sort(key=lambda item: (item[0], -item[1]))
+
+    # Keep non-overlapping label matches in document order.
+    ordered: list[tuple[int, int, str]] = []
+    last_end = -1
+    for start, end, field in matches:
+        if start < last_end:
             continue
-        amount = _money_value(text[match.end() :])
+        ordered.append((start, end, field))
+        last_end = end
+
+    # Group consecutive headers that have no dollar amount between them (collapsed
+    # multi-column schedules like GEICO memorandums) so we never misattribute one
+    # column's limit to a neighboring header.
+    resolved: dict[str, tuple[int, int]] = {}
+    idx = 0
+    while idx < len(ordered):
+        run = [ordered[idx]]
+        while idx + 1 < len(ordered):
+            gap = text[ordered[idx][1] : ordered[idx + 1][0]]
+            if _all_dollar_amounts(gap):
+                break
+            idx += 1
+            run.append(ordered[idx])
+        next_start = ordered[idx + 1][0] if idx + 1 < len(ordered) else len(text)
+        tail = text[run[-1][1] : next_start]
+        amounts = _all_dollar_amounts(tail)
+        if len(run) == 1:
+            amount = amounts[0] if amounts else _money_value(tail)
+            if amount is not None:
+                resolved[run[0][2]] = (amount, run[0][0])
+        elif len(amounts) == len(run):
+            for (start, _end, field), amount in zip(run, amounts, strict=True):
+                resolved[field] = (amount, start)
+        elif len(amounts) == 1:
+            # Earlier header(s) in the run had no dollar limit (e.g. "Excluded");
+            # only the final header immediately preceding the dollar amount owns it.
+            resolved[run[-1][2]] = (amounts[0], run[-1][0])
+        idx += 1
+
+    # Record in canonical _LABEL_PATTERNS order for deterministic audit output.
+    for field, _pattern in _LABEL_PATTERNS:
+        if field in out or field not in resolved:
+            continue
+        amount, start = resolved[field]
         _record_limit(
             out,
             audit,
             field=field,
             amount=amount,
             page_index=page_index,
-            matched_text=_snippet(text, match.start()),
+            matched_text=_snippet(text, start),
         )
 
 

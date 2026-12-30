@@ -25,7 +25,6 @@ _UMBRELLA_SCOPE_BLOCK = """
     - Extract vehicles/drivers only when a schedule is actually present; otherwise return empty arrays.
     """
 SCOPE_BLOCKS: dict[str, str] = {
-    "general_liability": _LIABILITY_SCOPE_BLOCK,
     "bop": _LIABILITY_SCOPE_BLOCK,
     "commercial_package": _LIABILITY_SCOPE_BLOCK,
     "motor_truck_cargo": _MOTOR_TRUCK_CARGO_SCOPE_BLOCK,
