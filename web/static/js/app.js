@@ -32,6 +32,9 @@
     if (form?.id !== 'create-coi-generate-form') return;
     form.elements.idempotency_key.value = crypto.randomUUID();
     clearCoiPreview();
+    // Reactive controls preview once their new coverage and vehicle fields arrive.
+    // A second change timer on blur can otherwise race the native download.
+    if (!event.target.hasAttribute('hx-post')) htmx.trigger(form, 'coi-preview');
   });
 
   document.addEventListener('htmx:config:request', (event) => {
@@ -97,7 +100,7 @@
       clearCoiPreview();
       const form = document.getElementById('create-coi-generate-form');
       form.elements.idempotency_key.value = crypto.randomUUID();
-      htmx.trigger(form, 'change');
+      htmx.trigger(form, 'coi-preview');
     }
     const previousVersion = event.detail.ctx.request?.body?.get('version');
     const nextVersion = section?.querySelector('input[name="version"]')?.value;

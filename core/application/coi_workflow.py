@@ -75,6 +75,18 @@ class COIInterestRecordResult:
     interest_id: int
 
 
+_ADDITIONAL_INSURED_CLAUSE = "Certificate Holder is also listed as an additional insured"
+
+
+def align_additional_insured_clause(text, overrides):
+    """A blanket assertion would contradict an explicit No on a coverage row."""
+    if any(key.endswith("_addl_insd") and value == "N" for key, value in overrides.items()):
+        return "\n".join(
+            line for line in text.splitlines() if line.strip() != _ADDITIONAL_INSURED_CLAUSE
+        )
+    return text
+
+
 class COIWorkflowService:
     """Application service for COI payloads, validation, PDFs, and draft prep."""
 
@@ -110,7 +122,7 @@ class COIWorkflowService:
             desc_lines = [line for line in desc_lines if not line.startswith("Vehicle List:")]
         desc_lines.append("Radius of Operation: Unlimited")
         if coi_type == "Additional Insured":
-            desc_lines.append("Certificate Holder is also listed as an additional insured")
+            desc_lines.append(_ADDITIONAL_INSURED_CLAUSE)
         elif coi_type == "Lienholder":
             veh_str = " ".join(
                 _format_vehicle_for_description(vehicle)
@@ -494,7 +506,7 @@ def validate_coi_generation(
     selected_vehicle_objs,
 ) -> tuple[list[str], list[str]]:
     errors: list[str] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(p_data.get("policy_warnings", ()))
     required = {
         "Holder Name": h_data.get("name"),
         "Insured Name": p_data.get("insured_name"),
@@ -512,7 +524,11 @@ def validate_coi_generation(
             for _key, payload_key, label, _default in GL_CUSTOM_FIELD_SPECS:
                 if not has_meaningful_limit(p_data.get(payload_key)):
                     errors.append(f"General Liability Custom: {label} is required.")
-        elif not has_meaningful_limit(p_data.get("gl_general_aggregate")):
+        elif not has_meaningful_limit(
+            p_data.get(
+                "gl_occurrence_limit" if p_data.get("gl_policy_backed") else "gl_general_aggregate"
+            )
+        ):
             errors.append("General Liability is selected but limits are missing.")
     if p_data.get("has_auto_liability") and not has_meaningful_limit(p_data.get("liability_limit")):
         errors.append("Automobile Liability is selected but auto combined-single limit is missing.")
@@ -563,6 +579,7 @@ def validate_coi_generation(
         or p_data.get("has_auto_liability")
         or p_data.get("has_non_trucking_liability")
         or p_data.get("has_cargo")
+        or p_data.get("line_sources")
     ):
         warnings.append("No coverage sections are selected.")
     return errors, warnings

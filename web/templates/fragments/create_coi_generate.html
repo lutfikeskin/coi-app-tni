@@ -101,7 +101,7 @@
 <form hx-boost="false" id="create-coi-generate-form" data-error-message="The certificate preview could not be refreshed. Your selections are unchanged." method="post" action="{{ coi.generate_action }}" class="coi-compose-form"
   {% if coi.can_generate %}
   hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/coi/create/preview"
-  hx-trigger="load, change delay:600ms, input delay:600ms"
+  hx-trigger="load, coi-preview delay:600ms"
   hx-target="#create-coi-preview-panel"
   hx-swap="outerHTML"
   hx-indicator="#create-coi-preview-indicator"

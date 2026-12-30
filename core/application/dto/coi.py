@@ -69,6 +69,7 @@ class CoiPolicyContext:
     eligible: bool
     drivers: tuple[DriverSummary, ...] = ()
     ineligible_reason: str | None = None
+    warning: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,20 @@ class CoiGlCustomField:
 
 
 @dataclass(frozen=True)
+class CoiSlot:
+    name: str
+    label: str
+    options: tuple[tuple[str, str], ...]
+    source: str
+    letter: str
+    warning: str
+    addl: str
+    waiver: str
+    addl_override: str
+    waiver_override: str
+
+
+@dataclass(frozen=True)
 class CoiComposeDefaults:
     """Server-derived coverage/operations defaults for the Create COI editor."""
 
@@ -103,6 +118,11 @@ class CoiComposeDefaults:
     has_reefer: bool = False
     reefer_limit: str = ""
     reefer_deductible: str = ""
+    slots: tuple[CoiSlot, ...] = ()
+    exclusions: tuple[str, ...] = ()
+    simple_auto: bool = False
+    own_damage: bool = False
+    recorded_gl: bool = False
     ntl_options: tuple[tuple[str, str], ...] = ()
     gl_options: tuple[tuple[str, str], ...] = ()
     ntl_source: str = ""
@@ -159,6 +179,7 @@ class CoiPageRead:
     holder_result_limit: int = 10
     search_results: PageResult[PolicySummary] | None = None
     compose: CoiComposeDefaults | None = None
+    customer_choices: tuple[tuple[int, str], ...] = ()
     notice: str = ""
     missing_policy: bool = False
     validation_errors: tuple[str, ...] = ()
@@ -187,6 +208,7 @@ class CoiPreviewRead:
     artifact_uuid: str
     filename: str
     byte_count: int
+    fingerprint: str = ""
     content_type: str = "application/pdf"
     expires_at: datetime | None = None
 

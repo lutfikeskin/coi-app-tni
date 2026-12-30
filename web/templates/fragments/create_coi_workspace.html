@@ -21,8 +21,16 @@
     </div>
   </div>
 
+  {% if coi.customer_choices %}
+  <div class="form-notice notice-warning">
+    <p>Multiple active policies cover the same line. Choose a starting policy.</p>
+    {% for policy_id, label in coi.customer_choices %}
+    <p><a href="/coi/create?policy_id={{ policy_id }}">{{ label }}</a></p>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if coi.policy and not coi.policy.eligible and coi.policy.ineligible_reason %}
-  <p class="form-notice notice-warning" role="status">{{ coi.policy.ineligible_reason }}</p>
+  <p class="form-notice notice-error" role="alert">{{ coi.policy.ineligible_reason }}</p>
   {% endif %}
 
   {% if coi.generation_error %}

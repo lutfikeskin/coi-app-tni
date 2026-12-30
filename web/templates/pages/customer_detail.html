@@ -23,6 +23,9 @@
           <div class="policy-section-head">
             <h2 id="customer-policies-title">Linked policies</h2>
             <span class="policy-section-count">{{ customer.policies | length }}</span>
+            {% if customer.active_count and customer.policies | selectattr('create_coi_href') | list %}
+            <a class="primary-button" href="/coi/create?customer_id={{ customer.id }}">{{ 'Create Combined COI' if customer.active_count > 1 else 'Create COI' }}</a>
+            {% endif %}
             {% if customer.policies and customer.active_count != customer.policies | length %}
             <div class="customer-policy-filter" role="group" aria-label="Show policies">
               <button type="button" aria-pressed="true" data-row-filter="all" aria-controls="customer-policy-rows">All</button>

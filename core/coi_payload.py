@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 from core.database import Policy
 from policyextract._util.naic import normalize_naic
 from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
@@ -46,7 +49,29 @@ class COIService:
         limit_view = resolve_policy_limits(p)
         limit_fields = format_policy_limits(limit_view)
 
+        try:
+            extras = json.loads(attr("extraction_extras") or "{}")
+        except (ValueError, TypeError):
+            extras = {}
+        extensions = attr("product_extensions") or (
+            extras.get("product_extensions") if isinstance(extras, dict) else None
+        )
+        if not isinstance(extensions, dict):
+            extensions = {}
+        endorsements = extensions.get("general_liability.endorsements")
+        auto = limit_view.auto_liability.structured or {}
+        symbols = set()
+        if limit_fields["has_auto_liability"] and isinstance(extras, dict):
+            vins = {
+                str(v.vin).strip().upper()
+                for v in (attr("vehicles") or ())
+                if getattr(v, "vin", None)
+            }
+            for row in extras.get("vehicles_ontology") or ():
+                if isinstance(row, dict) and str(row.get("vin") or "").strip().upper() in vins:
+                    symbols.update(re.split(r"[, /]+", str(row.get("covered_auto_symbols") or "")))
         payload = {
+            "auto_symbols": sorted(symbols - {""}),
             "carrier_name": insurer_name,
             "display_carrier_name": attr("carrier_name"),
             "underwriter_name": attr("underwriter_name"),
@@ -58,6 +83,17 @@ class COIService:
             "non_trucking_liability_limit": limit_fields["non_trucking_liability_limit"],
             "non_trucking_liability_label": limit_fields["non_trucking_liability_label"],
             "general_liability_limit": limit_fields["general_liability_limit"],
+            "auto_split": auto if auto.get("type") == "split" else {},
+            "gl_policy_backed": limit_fields["has_general_liability"],
+            "gl_fire_damage_limit": limit_fields["gl_fire_damage_limit"],
+            "gl_med_exp_limit": limit_fields["gl_med_exp_limit"],
+            "gl_personal_adv_limit": limit_fields["gl_personal_adv_limit"],
+            "gl_trigger": extensions.get("general_liability.coverage_trigger", "occurrence"),
+            "gl_aggregate_per": extensions.get("general_liability.aggregate_applies_per", "policy"),
+            "gl_aggregate_other": extensions.get("general_liability.aggregate_applies_other_text")
+            or "",
+            "gl_waiver": isinstance(endorsements, dict)
+            and endorsements.get("waiver_of_subrogation") is True,
             "gl_occurrence_limit": limit_fields["gl_occurrence_limit"],
             "gl_general_aggregate": limit_fields["gl_general_aggregate"],
             "gl_products_aggregate": limit_fields["gl_products_completed_operations_aggregate"],

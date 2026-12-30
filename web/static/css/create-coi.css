@@ -404,3 +404,37 @@
   margin-top: 0.375rem;
   text-overflow: ellipsis;
 }
+
+.coi-slot-head, .coi-line-controls, .coi-line-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+}
+.coi-slot-head {
+  justify-content: space-between;
+  font-weight: 650;
+  font-size: .85rem;
+}
+.coi-insurer-letter {
+  background: var(--surface-muted, #eef3fa);
+  color: var(--brand);
+  font-size: .75rem;
+  padding: .2rem .5rem;
+  border-radius: var(--radius-md, 6px);
+}
+.coi-coverages-section .coi-coverage-row { min-width: 0; }
+.coi-line-controls label {
+  font-size: .68rem;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+.coi-line-controls select, .coi-source-choice {
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md, 6px);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font-size: .8rem;
+  padding: .4rem;
+}
+.coi-line-controls select { width: auto; font-size: .74rem; }

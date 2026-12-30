@@ -31,12 +31,19 @@ from core.application.coi_own_name import (
 )
 from core.application.coi_physical_damage import resolve_lienholder_input
 from core.application.coi_query import normalize_holder_names
-from core.application.coi_sources import apply_sources, selected_sources
+from core.application.coi_sources import (
+    apply_sources,
+    preparation_changed,
+    resolve_coverage,
+    selected_sources,
+    vehicle_policy,
+)
 from core.application.coi_workflow import (
     COIGeneratedInterest,
     COIGenerationOptions,
     COIInterestRecordResult,
     COIWorkflowService,
+    align_additional_insured_clause,
     safe_bulk_zip_filename,
     safe_coi_pdf_filename,
 )
@@ -56,7 +63,6 @@ from core.application.dto.coi import (
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
 from core.application.errors import (
     ApplicationValidationError,
-    ConflictError,
     FieldError,
     ResourceNotFoundError,
 )
@@ -187,12 +193,16 @@ class CoiCompositionService:
         holder = self._selected_holder(policy, holder_key, own_name=own_name)
         holder = self._apply_holder_overrides(holder, holder_overrides)
 
-        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
-        coverage_input = coverage or CoiCoverageFormInput()
+        coverage_input, sources = resolve_coverage(self.portfolio, policy, coverage, cleaned_type)
+        vehicle_source = vehicle_policy(policy, sources)
+        selected_vehicles = self._resolve_policy_vehicles(vehicle_source, vehicle_ids)
         if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
-            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
+            coverage_input = resolve_lienholder_input(
+                vehicle_source, selected_vehicles, coverage_input
+            )
         payload, holder = self._compose_payload_and_holder(
             policy=policy,
+            sources=sources,
             holder=holder,
             coi_type=cleaned_type,
             coverage=coverage_input,
@@ -223,6 +233,7 @@ class CoiCompositionService:
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "single",
+            "slot_versions": payload["slot_versions"],
             "description": str(holder.get("description") or ""),
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(
@@ -260,26 +271,28 @@ class CoiCompositionService:
         holder_source: str = "",
     ) -> CoiGenerateOutcome:
         key = self._require_idempotency_key(idempotency_key)
-        preparation = self.prepare_single(
-            policy_id=policy_id,
-            holder_name=holder_name,
-            coi_type=coi_type,
-            desc_font_size=desc_font_size,
-            coverage=coverage,
-            description=description,
-            vehicle_ids=vehicle_ids,
-            insured_overrides=insured_overrides,
-            holder_overrides=holder_overrides,
-            holder_source=holder_source,
-        )
+        try:
+            preparation = self.prepare_single(
+                policy_id=policy_id,
+                holder_name=holder_name,
+                coi_type=coi_type,
+                desc_font_size=desc_font_size,
+                coverage=coverage,
+                description=description,
+                vehicle_ids=vehicle_ids,
+                insured_overrides=insured_overrides,
+                holder_overrides=holder_overrides,
+                holder_source=holder_source,
+            )
+        except ApplicationValidationError as exc:
+            if exc.error_code == "coi.source_unavailable":
+                raise preparation_changed() from exc
+            raise
         validation = preparation.validation
         if validation.errors:
             return CoiGenerateOutcome(validation=validation)
         if expected_fingerprint is not None and preparation.fingerprint != expected_fingerprint:
-            raise ConflictError(
-                "The certificate details changed after it was prepared. Prepare it again.",
-                error_code="coi.preparation_changed",
-            )
+            raise preparation_changed()
         return self._create_and_run_job(
             job_type=COI_GENERATE_PDF_JOB_TYPE,
             request_json=preparation.request_json,
@@ -352,12 +365,18 @@ class CoiCompositionService:
                 ),
             )
 
-        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
-        coverage_input = coverage or CoiCoverageFormInput()
+        coverage_input, sources = resolve_coverage(
+            self.portfolio, policy, coverage or CoiCoverageFormInput(), cleaned_type
+        )
+        vehicle_source = vehicle_policy(policy, sources)
+        selected_vehicles = self._resolve_policy_vehicles(vehicle_source, vehicle_ids)
         if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
-            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
+            coverage_input = resolve_lienholder_input(
+                vehicle_source, selected_vehicles, coverage_input
+            )
         base_payload, _ = self._compose_payload_and_holder(
             policy=policy,
+            sources=sources,
             holder=dict(resolved[0]),
             coi_type=cleaned_type,
             coverage=coverage_input,
@@ -371,7 +390,7 @@ class CoiCompositionService:
         eligible_holders: list[dict] = []
         for holder in resolved:
             holder_with_desc = self._holder_with_description(
-                policy=policy,
+                policy=vehicle_source,
                 holder=holder,
                 coi_type=cleaned_type,
                 description=description,
@@ -449,51 +468,28 @@ class CoiCompositionService:
         holder_source: str = "",
     ) -> CoiPreviewOutcome:
         """Render an independent, expiring draft so concurrent selections cannot overwrite it."""
-        cleaned_type = self._clean_coi_type(coi_type)
-        own_name = is_own_name(holder_source)
-        holder_key = self._require_holder_key(holder_name, own_name=own_name)
-
-        policy = self.portfolio.get_policy_by_id(int(policy_id))
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-
-        holder = self._selected_holder(policy, holder_key, own_name=own_name)
-        holder = self._apply_holder_overrides(holder, holder_overrides)
-
-        selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
-        coverage_input = coverage or CoiCoverageFormInput()
-        if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
-            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
-        payload, holder = self._compose_payload_and_holder(
-            policy=policy,
-            holder=holder,
-            coi_type=cleaned_type,
-            coverage=coverage_input,
+        prepared = self.prepare_single(
+            policy_id=policy_id,
+            holder_name=holder_name,
+            coi_type=coi_type,
+            desc_font_size=desc_font_size,
+            coverage=coverage,
             description=description,
-            selected_vehicles=selected_vehicles,
+            vehicle_ids=vehicle_ids,
             insured_overrides=insured_overrides,
+            holder_overrides=holder_overrides,
+            holder_source=holder_source,
         )
-        errors, warnings = self.workflow.validate_generation(
-            payload,
-            holder,
-            cleaned_type,
-            selected_vehicles,
-        )
-        if own_name:
-            own_errors, own_warnings = validate_own_name_holder(holder, cleaned_type)
-            errors = [*errors, *own_errors]
-            warnings = [*warnings, *own_warnings]
-        validation = CoiValidationResult(errors=tuple(errors), warnings=tuple(warnings))
-        if errors:
-            return CoiPreviewOutcome(validation=validation)
-
+        if prepared.validation.errors:
+            return CoiPreviewOutcome(validation=prepared.validation)
+        policy, payload, holder = prepared.policy, prepared.payload, prepared.holder
         result = self.workflow.generate_pdf_from_payload(
             payload,
             holder,
             COIGenerationOptions(
                 desc_font_size=int(desc_font_size),
-                coi_type=cleaned_type,
-                selected_vehicle_count=len(selected_vehicles),
+                coi_type=prepared.coi_type,
+                selected_vehicle_count=len(prepared.selected_vehicles),
             ),
             policy_id=int(policy.id),
         )
@@ -531,7 +527,8 @@ class CoiCompositionService:
             job.request_json = {
                 "policy_id": int(policy.id),
                 "policy_version": policy.version,
-                "coverage_sources": coverage_input.source_keys,
+                "coverage_sources": prepared.request_json.get("coverage_sources", {}),
+                "slot_versions": prepared.request_json["slot_versions"],
             }
             self.session.flush()
         except Exception as exc:
@@ -547,6 +544,7 @@ class CoiCompositionService:
             raise ApplicationValidationError("The preview could not be generated.") from None
 
         preview = CoiPreviewRead(
+            fingerprint=prepared.fingerprint,
             job_uuid=str(job.job_uuid),
             artifact_uuid=str(artifact.artifact_uuid),
             filename=filename,
@@ -554,7 +552,7 @@ class CoiCompositionService:
             content_type="application/pdf",
             expires_at=artifact.expires_at,
         )
-        return CoiPreviewOutcome(validation=validation, preview=preview)
+        return CoiPreviewOutcome(validation=prepared.validation, preview=preview)
 
     def load_preview_bytes(self, job_uuid: str) -> tuple[bytes, str, str]:
         """Return (content, filename, content_type) for an owner-scoped draft preview."""
@@ -665,6 +663,7 @@ class CoiCompositionService:
         self,
         *,
         policy,
+        sources,
         holder: dict,
         coi_type: str,
         coverage: CoiCoverageFormInput,
@@ -673,6 +672,7 @@ class CoiCompositionService:
         insured_overrides: dict | None = None,
     ) -> tuple[dict, dict]:
         overrides = apply_coi_coverage_overrides(
+            gl_policy_backed="gl" in sources,
             coi_type=coi_type,
             coverage=coverage,
             extra_overrides=self._clean_insured_overrides(insured_overrides),
@@ -689,9 +689,12 @@ class CoiCompositionService:
                     "Cargo and physical damage share a certificate row. Choose one."
                 )
             payload["include_physical_damage"] = True
-        apply_sources(self.portfolio, policy, coverage.source_keys, selected_vehicles, payload)
+        description_policy = vehicle_policy(policy, sources)
+        apply_sources(
+            policy, sources, selected_vehicles or description_policy.vehicles, payload, coverage
+        )
         holder_out = self._holder_with_description(
-            policy=policy,
+            policy=description_policy,
             holder=holder,
             coi_type=coi_type,
             description=description,
@@ -756,7 +759,7 @@ class CoiCompositionService:
             text = self.workflow.refresh_vehicle_description(
                 text, policy, coi_type, selected_vehicles or [], str(data.get("name") or ""), typed
             )
-        data["description"] = text
+        data["description"] = align_additional_insured_clause(text, coverage.line_overrides)
         return data
 
     def job_request(self, job_uuid: str) -> dict[str, object] | None:

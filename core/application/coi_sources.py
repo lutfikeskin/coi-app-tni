@@ -1,46 +1,28 @@
-"""Additional coverage sources for a certificate. Never merge the policies."""
+"""Resolve ACORD rows from authorized policy records without merging policies."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 
 from core import business_time
-from core.application.errors import ApplicationValidationError
+from core.application.coi_coverage_overrides import CoiCoverageFormInput
+from core.application.coi_slots import (
+    SLOT_ORDER,
+    allocate_insurer_letters,
+    evaluate_policy_coi_eligibility,
+    insured_key,
+    line_codes,
+    normalized,
+)
+from core.application.errors import ApplicationValidationError, ConflictError
 from core.coi_payload import COIService
-from core.database import Policy, PolicyTerm
+from core.database import Policy
 from policyextract._util.vehicle import normalize_vin
-from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
+from policyextract.ontology.display import format_limit_for_pdf
 from policyextract.ontology.registry import NON_TRUCKING_CODES
-
-
-def _name(value):
-    return " ".join((value or "").casefold().split())
-
-
-def _active(policy):
-    term = policy.policy_term
-    today = business_time.today()
-    return (
-        term is not None
-        and policy.policy_master is not None
-        and term.policy_master_id == policy.policy_master_id
-        and term.tenant_id == policy.policy_master.tenant_id
-        and _name(policy.policy_master.status) == "active"
-        and _name(term.term_status) == "active"
-        and term.effective_date == policy.effective_date
-        and term.expiration_date == policy.expiration_date
-        and _name(policy.policy_status) == "active"
-        and _name(policy.status) == "active"
-        and not policy.replaced_by_policy_id
-        and policy.effective_date is not None
-        and policy.expiration_date is not None
-        and policy.effective_date <= today < policy.expiration_date
-        and bool(_name(policy.insured_name))
-        and bool(_name(policy.policy_number))
-        and bool(_name(policy.underwriter_name) or _name(policy.carrier_name))
-    )
 
 
 @dataclass(frozen=True)
@@ -48,23 +30,56 @@ class Source:
     key: str
     label: str
     policy: Policy
-    limits: dict
+    data: dict
+    warning: str
+    active: bool
 
 
-def _choices(portfolio, primary):
-    """Use the same eligibility check for selection, preview, issue and preview download."""
-    if not getattr(primary, "customer_id", None) or not _active(primary):
-        return
-    tenant = portfolio.query.get_policy_tenant_id(primary.id)
-    related = (
-        portfolio.query.session.query(Policy)
-        .join(PolicyTerm, PolicyTerm.id == Policy.policy_term_id)
+@dataclass(frozen=True)
+class SlotChoices:
+    options: dict[str, list[Source]]
+    exclusions: tuple[str, ...]
+    recorded_gl: bool = False
+
+    def defaults(self, primary, *, lienholder=False, siblings=True):
+        selected = {}
+        for slot, sources in self.options.items():
+            own = next((s for s in sources if s.policy.id == primary.id), None)
+            active = [s for s in sources if s.active]
+            if own:
+                selected[slot] = own
+            elif siblings and len(active) == 1:
+                selected[slot] = active[0]
+        # Physical damage needs an explicit vehicle selection. Cargo shares that row.
+        selected.pop("cargo" if lienholder else "physical_damage", None)
+        return selected
+
+    def resolve(self, keys):
+        selected = {}
+        for slot, key in keys.items():
+            for source in self.options.get(slot, ()):
+                if key == source.key:
+                    selected[slot] = source
+                    break
+            else:
+                raise ApplicationValidationError(
+                    "A source policy changed or is no longer eligible. Reload and select the coverage sources again.",
+                    error_code="coi.source_unavailable",
+                )
+        return selected
+
+
+def _scope(portfolio, tenant, *conditions):
+    query = portfolio.query
+    return (
+        query.session.query(Policy)
         .filter(
-            Policy.customer_id == primary.customer_id,
-            Policy.id != primary.id,
-            PolicyTerm.tenant_id == tenant,
-            portfolio.query.policy_tenant_clause(tenant),
-            Policy.customer.has(portfolio.query.customer_tenant_clause(tenant)),
+            or_(*conditions),
+            query.policy_tenant_clause(tenant),
+            or_(
+                Policy.customer_id.is_(None),
+                Policy.customer.has(query.customer_tenant_clause(tenant)),
+            ),
         )
         .options(
             selectinload(Policy.coverages),
@@ -74,121 +89,326 @@ def _choices(portfolio, primary):
         )
         .order_by(Policy.id)
     )
-    for other in related:
-        if not _active(other) or _name(other.insured_name) != _name(primary.insured_name):
-            continue
-        if (
-            _name(primary.business_name)
-            and _name(other.business_name)
-            and (_name(primary.business_name) != _name(other.business_name))
-        ):
-            continue
-        if primary.account_id and other.account_id and primary.account_id != other.account_id:
-            continue
-        key = f"{primary.id}.{primary.version}.{other.id}.{other.version}"
-        limits = format_policy_limits(resolve_policy_limits(other))
-        title = f"{other.underwriter_name or other.carrier_name} · {other.policy_number} · {other.effective_date} – {other.expiration_date}"
-        codes = [c.coverage_code for c in other.coverages]
-        if (
-            limits["non_trucking_liability_limit"]
-            and sum(c in NON_TRUCKING_CODES for c in codes) == 1
-            and not any(c.coverage_code in NON_TRUCKING_CODES for c in primary.coverages)
-        ):
-            label = f"{title} · {limits['non_trucking_liability_label']} {limits['non_trucking_liability_limit']}"
-            yield "ntl", Source(key, label, other, limits)
-        if (
-            limits["gl_occurrence_limit"]
-            and limits["gl_general_aggregate"]
-            and all(
-                codes.count(code) <= 1
-                for code in ("GL_OCCURRENCE", "GL_AGGREGATE", "GL_PRODUCTS_COMP_OPS")
-            )
-        ):
-            label = f"{title} · {limits['gl_occurrence_limit']} / {limits['gl_general_aggregate']}"
-            yield "gl", Source(key, label, other, limits)
+
+
+def _slot_labels(policy, data):
+    codes = [c.coverage_code for c in policy.coverages]
+    if data["gl_occurrence_limit"] and all(
+        codes.count(code) == 1 for code in set(codes) if code and code.startswith("GL_")
+    ):
+        yield (
+            "gl",
+            " / ".join(filter(None, (data["gl_occurrence_limit"], data["gl_general_aggregate"]))),
+        )
+    if data["has_auto_liability"] and data["liability_limit"]:
+        yield "auto", data["liability_limit"]
+    if data["cargo_limit"]:
+        yield "cargo", data["cargo_limit"]
+    if any(code in {"COMP", "COLL", "APD"} for code in codes):
+        yield "physical_damage", "Vehicle schedule"
+    if data["non_trucking_liability_limit"] and sum(c in NON_TRUCKING_CODES for c in codes) == 1:
+        yield "ntl", data["non_trucking_liability_limit"]
+    policy_type = normalized(getattr(policy, "policy_type", ""))
+    if policy_type in {"umbrella", "excess", "excess_liability"}:
+        data["umbrella_type"] = "umbrella" if policy_type == "umbrella" else "excess"
+        yield (
+            "umbrella",
+            _recorded_limits(
+                policy,
+                data,
+                {
+                    "umbrella_occurrence": (
+                        {"UMBRELLA", "UMBRELLA_OCCURRENCE", "EXCESS", "EXCESS_OCCURRENCE"},
+                        "per_occurrence",
+                    ),
+                    "umbrella_aggregate": (
+                        {"UMBRELLA", "UMBRELLA_AGGREGATE", "EXCESS", "EXCESS_AGGREGATE"},
+                        "aggregate",
+                    ),
+                },
+            ),
+        )
+    if policy_type in {"workers_comp", "workers_compensation", "wc"}:
+        yield (
+            "wc",
+            _recorded_limits(
+                policy,
+                data,
+                {
+                    "wc_accident": ({"EL_EACH_ACCIDENT", "WC_EACH_ACCIDENT"}, "per_accident"),
+                    "wc_employee": (
+                        {"EL_DISEASE_EACH_EMPLOYEE", "WC_DISEASE_EACH_EMPLOYEE"},
+                        "per_person",
+                    ),
+                    "wc_policy": ({"EL_DISEASE_POLICY", "WC_DISEASE_POLICY"}, "aggregate"),
+                },
+            ),
+        )
+
+
+def _recorded_limits(policy, data, specs):
+    for field, (codes, column) in specs.items():
+        values = {getattr(c, column) for c in policy.coverages if c.coverage_code in codes}
+        values.discard(None)
+        if len(values) == 1:
+            data[field] = format_limit_for_pdf(values.pop())
+    return " / ".join(data[key] for key in specs if key in data)
+
+
+def customer_policies(portfolio, customer_id, tenant_id):
+    """Return a safe starting policy, or choices when any anchor would guess a line."""
+    today = business_time.today()
+    active = [
+        p
+        for p in _scope(portfolio, tenant_id, Policy.customer_id == customer_id)
+        if evaluate_policy_coi_eligibility(p, today).active
+    ]
+    if len(active) <= 1:
+        return active
+    lines = {p.id: dict(_slot_labels(p, COIService.build_generation_payload(p))) for p in active}
+    ambiguous = {slot for slot in SLOT_ORDER if sum(slot in items for items in lines.values()) > 1}
+    for slot in ("auto", *SLOT_ORDER):
+        for p in active:
+            if slot in lines[p.id] and not ambiguous.intersection(lines[p.id]):
+                return [p]
+    return active
 
 
 def source_options(portfolio, primary):
-    options = {"ntl": [], "gl": []}
-    for kind, source in _choices(portfolio, primary):
-        options[kind].append((source.key, source.label))
-    return {k: tuple(v) for k, v in options.items() if v}
+    today = business_time.today()
+    options = {}
+    exclusions = []
+    recorded_gl = False
+    conditions = []
+    if getattr(primary, "customer_id", None):
+        conditions.append(Policy.customer_id == primary.customer_id)
+    if getattr(primary, "account_id", None):
+        conditions.append(Policy.account_id == primary.account_id)
+    if not getattr(primary, "version", None):
+        return SlotChoices({}, ())
+    policies = [primary]
+    if conditions:
+        tenant = portfolio.query.get_policy_tenant_id(primary.id)
+        policies.extend(_scope(portfolio, tenant, *conditions).filter(Policy.id != primary.id))
+    for policy in policies:
+        status = evaluate_policy_coi_eligibility(policy, today)
+        reason = status.reason
+        same_insured = insured_key(policy.insured_name) == insured_key(
+            primary.insured_name
+        ) and not (
+            policy.business_name
+            and primary.business_name
+            and insured_key(policy.business_name) != insured_key(primary.business_name)
+        )
+        if same_insured and (
+            normalized(policy.policy_type) == "general_liability"
+            or any(
+                (c.coverage_code or "").startswith("GL_") or c.family == "general_liability"
+                for c in policy.coverages
+            )
+        ):
+            recorded_gl = True
+        if policy is not primary:
+            if not reason and not same_insured:
+                reason = "Different named insured"
+            if not reason and not (
+                policy.policy_term
+                and policy.policy_master
+                and policy.effective_date
+                and policy.expiration_date
+                and (policy.underwriter_name or policy.carrier_name)
+            ):
+                reason = "Incomplete policy or term"
+            if reason:
+                exclusions.append(f"{policy.policy_number} · {reason}")
+                continue
+        if reason:
+            continue
+        key = f"{primary.id}.{primary.version}.{policy.id}.{policy.version}"
+        data = COIService.build_generation_payload(policy)
+        title = f"{data['carrier_name']} · {policy.policy_number} · {policy.effective_date} – {policy.expiration_date}"
+        for slot, limit in _slot_labels(policy, data):
+            label = f"{title} · {limit}" if limit else title
+            if status.future:
+                label += " · Future"
+            options.setdefault(slot, []).append(
+                Source(key, label, policy, data, status.warning, status.active)
+            )
+    return SlotChoices(options, tuple(exclusions), recorded_gl)
 
 
 def selected_sources(portfolio, primary, keys):
-    if not keys:
-        return {}
-    found = {
-        kind: source
-        for kind, source in _choices(portfolio, primary)
-        if keys.get(kind) == source.key
-    }
-    if found.keys() != keys.keys():
-        raise ApplicationValidationError(
-            "A source policy changed or is no longer eligible. Reload and select the coverage sources again."
-        )
-    return found
+    status = evaluate_policy_coi_eligibility(primary, business_time.today())
+    if status.reason:
+        raise ApplicationValidationError(status.reason)
+    return source_options(portfolio, primary).resolve(keys) if keys else {}
 
 
-def apply_sources(portfolio, primary, keys, vehicles, payload):
-    sources = selected_sources(portfolio, primary, keys)
-    if not sources:
-        return
-    primary_data = COIService.build_generation_payload(primary)
-    if any(
-        _name(primary_data.get(key)) != _name(payload.get(key))
-        for key in ("insured_name", "carrier_name", "naic_number")
+def vehicle_policy(primary, sources):
+    for slot in ("physical_damage", "auto", "ntl"):
+        if slot in sources:
+            return sources[slot].policy
+    return primary
+
+
+def resolve_coverage(portfolio, primary, coverage, coi_type):
+    status = evaluate_policy_coi_eligibility(primary, business_time.today())
+    if status.reason:
+        raise ApplicationValidationError(status.reason)
+    choices = source_options(portfolio, primary)
+    lienholder = coi_type == "Lienholder"
+    if coverage is None:
+        sources = choices.defaults(primary, lienholder=lienholder)
+        coverage = CoiCoverageFormInput(slot_sources={k: s.key for k, s in sources.items()})
+    else:
+        sources = choices.resolve(coverage.source_keys)
+    # Legacy form and assistant calls express selection with booleans.
+    for slot, enabled in (
+        ("gl", coverage.has_general_liability),
+        ("auto", coverage.has_auto_liability),
+        ("cargo", coverage.has_cargo and not lienholder),
+        ("physical_damage", coverage.include_physical_damage or lienholder),
     ):
+        if not enabled or slot in sources:
+            continue
+        own = next((s for s in choices.options.get(slot, ()) if s.policy is primary), None)
+        if own:
+            sources[slot] = own
+        elif slot == "physical_damage" and choices.options.get(slot):
+            raise ApplicationValidationError(
+                "Choose a physical damage policy for the selected vehicles."
+            )
+        elif slot == "gl" and (choices.recorded_gl or choices.options.get(slot)):
+            raise ApplicationValidationError(
+                "Choose a recorded General Liability policy or correct its limits."
+            )
+    if "physical_damage" in sources:
+        coverage = replace(coverage, include_physical_damage=True)
+    if "cargo" in sources and (coverage.include_physical_damage or lienholder):
+        allocate_insurer_letters({slot: source.data for slot, source in sources.items()})
         raise ApplicationValidationError(
-            "Keep the recorded insured and insurer identity when combining policies."
+            "Cargo and physical damage share a certificate row. Choose one."
         )
+    return coverage, sources
+
+
+def preparation_changed():
+    return ConflictError(
+        "The certificate details changed after it was prepared. Reload and prepare it again.",
+        error_code="coi.preparation_changed",
+    )
+
+
+def _check_ntl_schedule(policy, listed):
+    scheduled = policy.vehicles
+    ntl = next(c for c in policy.coverages if c.coverage_code in NON_TRUCKING_CODES)
+    if ntl.vehicle_id is not None:
+        scheduled = [v for v in scheduled if v.id == ntl.vehicle_id]
+        if not scheduled:
+            raise ApplicationValidationError("Check the Non-Trucking Liability vehicle assignment.")
+    if scheduled:
+        allowed = {normalize_vin(v.vin) for v in scheduled}
+        if not listed or any(
+            not normalize_vin(v.vin) or normalize_vin(v.vin) not in allowed for v in listed
+        ):
+            raise ApplicationValidationError(
+                "The Non-Trucking Liability schedule does not cover every selected vehicle."
+            )
+
+
+_LINE_FIELDS = {
+    "gl": (
+        "gl_occurrence_limit",
+        "gl_fire_damage_limit",
+        "gl_med_exp_limit",
+        "gl_personal_adv_limit",
+        "gl_general_aggregate",
+        "gl_products_aggregate",
+        "general_liability_limit",
+        "gl_trigger",
+        "gl_aggregate_per",
+        "gl_aggregate_other",
+        "gl_waiver",
+    ),
+    "auto": ("liability_limit", "auto_split", "auto_symbols"),
+    "cargo": ("cargo_limit", "cargo_deductible", "has_reefer", "reefer_limit", "reefer_deductible"),
+    "ntl": ("non_trucking_liability_limit", "non_trucking_liability_label"),
+    "umbrella": ("umbrella_type", "umbrella_occurrence", "umbrella_aggregate"),
+    "wc": ("wc_accident", "wc_employee", "wc_policy"),
+    "physical_damage": ("comp_deductible", "coll_deductible"),
+}
+_FLAGS = {
+    "gl": "has_general_liability",
+    "auto": "has_auto_liability",
+    "cargo": "has_cargo",
+    "ntl": "has_non_trucking_liability",
+}
+
+
+def apply_sources(primary, sources, vehicles, payload, coverage):
+    """Project only each row's own fields. Keep flat values for workflow validation."""
+    if any(source.policy.id != primary.id for source in sources.values()):
+        original = COIService.build_generation_payload(primary)
+        if insured_key(original["insured_name"]) != insured_key(payload["insured_name"]) or any(
+            normalized(original[k]) != normalized(payload[k])
+            for k in ("carrier_name", "naic_number")
+        ):
+            raise ApplicationValidationError(
+                "Keep the recorded insured and insurer identity when combining policies."
+            )
+    if coverage.slot_mode and "ntl" not in sources and payload["non_trucking_liability_limit"]:
+        payload["has_non_trucking_liability"] = False
     lines = {}
-    for kind, source in sources.items():
-        data = COIService.build_generation_payload(source.policy)
-        lines[kind] = {
-            key: data[key]
-            for key in (
-                "carrier_name",
-                "naic_number",
-                "policy_number",
-                "effective_date",
-                "expiration_date",
-            )
+    versions = {}
+    warnings = []
+    for slot in SLOT_ORDER:
+        source = sources.get(slot)
+        if source is None:
+            if slot == "physical_damage":
+                if not (coverage.include_physical_damage or payload["coi_type"] == "Lienholder"):
+                    continue
+            elif slot not in _FLAGS or not payload.get(_FLAGS[slot]):
+                continue
+        data = source.data if source else payload
+        policy = source.policy if source else primary
+        if source and source.warning:
+            warnings.append(source.warning)
+        if slot == "ntl" and source:
+            _check_ntl_schedule(policy, vehicles or primary.vehicles)
+        if slot == "gl" and source:
+            payload.update(gl_policy_backed=True, gl_limits_preset="")
+        if slot in _FLAGS:
+            payload[_FLAGS[slot]] = True
+        if slot == "physical_damage":
+            data = {
+                **data,
+                "comp_deductible": coverage.comp_deductible,
+                "coll_deductible": coverage.coll_deductible,
+            }
+        values = {key: data.get(key, "") for key in _LINE_FIELDS[slot]}
+        payload.update(values)
+        addl, waiver = line_codes(slot, data, payload["coi_type"], coverage.line_overrides)
+        lines[slot] = {
+            **{
+                key: data[key]
+                for key in (
+                    "carrier_name",
+                    "naic_number",
+                    "policy_number",
+                    "effective_date",
+                    "expiration_date",
+                )
+            },
+            **values,
+            "addl_insd": addl,
+            "subr_wvd": waiver,
         }
-        if kind == "ntl":
-            scheduled = source.policy.vehicles
-            ntl = next(c for c in source.policy.coverages if c.coverage_code in NON_TRUCKING_CODES)
-            if ntl.vehicle_id is not None:
-                scheduled = [v for v in scheduled if v.id == ntl.vehicle_id]
-                if not scheduled:
-                    raise ApplicationValidationError(
-                        "Check the Non-Trucking Liability vehicle assignment."
-                    )
-            if scheduled:
-                allowed = {normalize_vin(v.vin) for v in scheduled}
-                listed = vehicles or primary.vehicles
-                if not listed or any(
-                    not normalize_vin(v.vin) or normalize_vin(v.vin) not in allowed for v in listed
-                ):
-                    raise ApplicationValidationError(
-                        "The Non-Trucking Liability schedule does not cover every selected vehicle."
-                    )
-            payload.update(
-                has_non_trucking_liability=True,
-                non_trucking_liability_limit=source.limits["non_trucking_liability_limit"],
-                non_trucking_liability_label=source.limits["non_trucking_liability_label"],
-            )
-        else:
-            # No GL preset values may leak into a policy-backed line.
-            payload.update(
-                has_general_liability=True,
-                gl_limits_preset="",
-                gl_occurrence_limit=source.limits["gl_occurrence_limit"],
-                general_liability_limit=source.limits["gl_occurrence_limit"],
-                gl_general_aggregate=source.limits["gl_general_aggregate"],
-                gl_products_aggregate=source.limits["gl_products_completed_operations_aggregate"],
-                gl_fire_damage_limit="",
-                gl_med_exp_limit="",
-                gl_personal_adv_limit="",
-            )
-    payload["line_sources"] = lines
+        versions[slot] = [policy.id, policy.version]
+    allocate_insurer_letters(lines)
+    if "cargo" in lines and "physical_damage" in lines:
+        raise ApplicationValidationError(
+            "Cargo and physical damage share a certificate row. Choose one."
+        )
+    payload.update(
+        line_sources=lines, slot_versions=versions, policy_warnings=list(dict.fromkeys(warnings))
+    )
