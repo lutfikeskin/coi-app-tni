@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from policyextract._util.naic import normalize_naic
-from policyextract._util.vehicle import is_valid_vin_check_digit, normalize_vin
+from policyextract._util.vehicle import is_valid_vin_check_digit, normalize_vin, vin_for_storage
 from policyextract.contract import EXTRACTION_MODEL, THINKING_LEVEL
 from policyextract.ontology.limits import derive_policy_limit_display
 from policyextract.ontology.normalization import (
@@ -355,13 +355,18 @@ def build_targeted_verification_request(
     )
 
 
-def _set_value(payload: dict, field_path: str, value: str) -> None:
+def _set_value(payload: dict, field_path: str, value: str, *, original: dict) -> None:
     vin_match = _VIN_PATH.fullmatch(field_path)
     if vin_match:
         vehicles = payload["vehicles"]
         index = int(vin_match.group("index"))
         old_vin = vehicles[index].get("vin")
-        old_norm = normalize_vin(old_vin)
+        # Check malformed text against the original schedule. Correcting one of
+        # two identical truncated VINs must not make the other a unique match.
+        valid_source = normalize_vin(old_vin) is not None
+        vin_key = normalize_vin if valid_source else vin_for_storage
+        source_vehicles = vehicles if valid_source else original["vehicles"]
+        old_key = vin_key(old_vin)
         new_norm = normalize_vin(value)
         new_vin_already_present = new_norm is not None and any(
             row_idx != index
@@ -371,22 +376,17 @@ def _set_value(payload: dict, field_path: str, value: str) -> None:
         )
         vehicles[index]["vin"] = new_norm if new_norm is not None else value
         if (
-            old_norm is not None
+            old_key is not None
             and new_norm is not None
-            and old_norm != new_norm
+            and old_key != new_norm
             and not new_vin_already_present
-            and sum(
-                1
-                for row in vehicles
-                if isinstance(row, Mapping) and normalize_vin(row.get("vin")) == old_norm
+            and not any(
+                row_idx != index and isinstance(row, Mapping) and vin_key(row.get("vin")) == old_key
+                for row_idx, row in enumerate(source_vehicles)
             )
-            == 0
         ):
             for coverage in payload.get("coverages") or ():
-                if (
-                    isinstance(coverage, dict)
-                    and normalize_vin(coverage.get("vehicle_vin")) == old_norm
-                ):
+                if isinstance(coverage, dict) and vin_key(coverage.get("vehicle_vin")) == old_key:
                     coverage["vehicle_vin"] = new_norm
         return
     if field_path == "policy.naic_number":
@@ -579,7 +579,7 @@ def parse_and_apply_targeted_verification(
                         if rejection.get("coverage_code") in allowed:
                             rejection["resolved_by_verification"] = True
                 else:
-                    _set_value(candidate, target.field_path, document_value)
+                    _set_value(candidate, target.field_path, document_value, original=original)
             except (KeyError, IndexError, TypeError, ValueError):
                 return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
             corrections.append(

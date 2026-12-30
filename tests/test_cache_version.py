@@ -64,8 +64,8 @@ def test_m4_fingerprint_names_the_classifier_document_types():
     assert extraction_contract_fingerprint() not in {"75db43f33b818935", "cc67e3fbebde2be4"}
     assert extraction_contract_fingerprint() == "2dba441d993c4ebb"
     assert CACHE_VERSION != "v_auto_786a1127"
-    # Commercial Auto moved to v_0f95ccda in CA-12 (Decision #4: admitted 2 new GL codes).
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_0f95ccda"
+    # Commercial Auto includes the CA-12 GL codes and PR #213's verification rules.
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_8352fd04"
     assert product_module_identity("personal_auto")["cache_version"] == "v_4b2705e0"
     assert product_module_identity("general_liability")["cache_version"] == "v_9ca8559d"
 
@@ -377,7 +377,7 @@ def test_commercial_auto_coverage_rules_rotate_only_derived_cache_identity():
 
     assert extraction_contract_fingerprint() == "2dba441d993c4ebb"
     assert CACHE_VERSION != "v_auto_b8d93257"
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_0f95ccda"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_8352fd04"
     assert product_module_identity("personal_auto")["cache_version"] == "v_4b2705e0"
     assert product_module_identity("general_liability")["cache_version"] == "v_9ca8559d"
 

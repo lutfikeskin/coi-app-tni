@@ -116,7 +116,7 @@ def _has_any_limit(row: dict) -> bool:
 
 _NON_DECLINE_WAIVER_RE = re.compile(
     r"\b(?:(?:glass|collision|comprehensive)\s+)?deductible(?:\s+(?:is|may\s+be|will\s+be))?\s+waived\b"
-    r"|\bwaived\s+(?:for|on|if)\s+[a-z0-9\s-]{1,40}\b"
+    r"|\bwaived\s+(?:for|on|if)\b"
     r"|\b(?:subrogation|waiting\s+period)\s+waived\b",
     flags=re.IGNORECASE,
 )
