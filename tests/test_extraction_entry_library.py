@@ -68,7 +68,7 @@ from tests.library.test_pipeline_rows import (
 
 SYNTHETIC_API_KEY = "synthetic-not-a-key"
 PAGE_LIMIT_ERROR = (
-    "This PDF contains 11 pages. The maximum is 10 pages. Please upload the "
+    "This PDF contains 51 pages. The maximum is 50 pages. Please upload the "
     "declarations and relevant coverage schedules, including any endorsements that "
     "change the limits."
 )
@@ -252,9 +252,9 @@ def _encrypted_pdf() -> bytes:
     return out.getvalue()
 
 
-def _eleven_page_pdf() -> bytes:
+def _over_limit_page_pdf() -> bytes:
     writer = pypdf.PdfWriter(clone_from=pypdf.PdfReader(io.BytesIO(build_text_pdf(["x"]))))
-    for _ in range(10):
+    for _ in range(50):
         writer.add_blank_page(width=612, height=792)
     out = io.BytesIO()
     writer.write(out)
@@ -325,7 +325,7 @@ MAPPING_CASES: dict[str, Call] = {
         expected_error="The PDF has no readable pages.",
     ),
     "page_limit": Call(
-        _eleven_page_pdf(), lambda: ReplayProvider({}), expected_error=PAGE_LIMIT_ERROR
+        _over_limit_page_pdf(), lambda: ReplayProvider({}), expected_error=PAGE_LIMIT_ERROR
     ),
     "unsafe_pdf": Call(
         _CA_PDF,

@@ -55,7 +55,8 @@ def test_errors_add_no_constructor_or_code(name: str) -> None:
 
 def test_config_defaults_are_the_application_values() -> None:
     config = ExtractorConfig()
-    assert config.max_pages == 10
+    assert config.max_pages == 50
+    assert config.max_model_pages == 10
     assert config.max_file_bytes == 25 * 1024 * 1024
     assert config.pdf_sandbox_timeout_seconds == 60
     assert config.pdf_sandbox_max_memory_mb == 1024

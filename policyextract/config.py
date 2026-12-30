@@ -24,7 +24,11 @@ class ExtractorConfig:
     """
 
     # Pages accepted per PDF (core/application/pdf_upload.py DEFAULT_MAX_PDF_PAGES).
-    max_pages: int = 10
+    max_pages: int = 50
+    # Maximum pages sent to the model in one extraction call. PDFs between
+    # max_model_pages and max_pages are deterministically triaged/sliced and
+    # flagged with TRUNCATED_PACKET_REVIEW so omitted pages never silently PASS.
+    max_model_pages: int = 10
     # Bytes accepted per PDF (core/application/pdf_upload.py DEFAULT_MAX_PDF_BYTES).
     max_file_bytes: int = 25 * 1024 * 1024
     # Wall-clock deadline and memory cap of the PDF reader child process

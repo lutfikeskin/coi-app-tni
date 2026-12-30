@@ -995,17 +995,17 @@ def test_validate_pdf_structure_rejects_non_pdf():
         validate_pdf_structure(b"not-a-pdf")
 
 
-def test_pdf_page_limit_accepts_ten_and_rejects_eleven():
+def test_pdf_page_limit_accepts_fifty_and_rejects_fifty_one():
     writer = PdfWriter()
-    for _ in range(10):
+    for _ in range(50):
         writer.add_blank_page(width=72, height=72)
     buffer = BytesIO()
     writer.write(buffer)
-    assert validate_pdf_structure(buffer.getvalue()) == 10
+    assert validate_pdf_structure(buffer.getvalue()) == 50
     writer.add_blank_page(width=72, height=72)
     buffer = BytesIO()
     writer.write(buffer)
-    with pytest.raises(UnsupportedMediaError, match="contains 11 pages.*maximum is 10 pages"):
+    with pytest.raises(UnsupportedMediaError, match="contains 51 pages.*maximum is 50 pages"):
         validate_pdf_structure(buffer.getvalue())
 
 

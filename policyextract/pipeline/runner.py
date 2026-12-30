@@ -20,6 +20,7 @@ from policyextract.hooks import (
     UsageMeter,
 )
 from policyextract.pdf.ops import PdfProcessor
+from policyextract.pdf.packet_triage import slice_sandboxed_pdf, triage_packet_pages
 from policyextract.pdf.sandbox import SandboxedPdf, validate_page_count
 from policyextract.pipeline.cache_keys import extraction_result_cache_scope, result_cache_key
 from policyextract.products.product_profiles import get_product_profile
@@ -59,6 +60,7 @@ from policyextract.validation.rules import (
     validate_premium_anomaly,
     validate_product_disagreement,
     validate_scanned_document_ungrounded,
+    validate_truncated_packet,
     validate_ungrounded_critical_fields,
 )
 
@@ -297,8 +299,35 @@ class ExtractionPipeline:
         uploaded_file = None
         extraction_goal = None
         try:
+            model_page_budget = max(1, min(self._config.max_model_pages, self._config.max_pages))
+            triage = triage_packet_pages(processor, max_model_pages=model_page_budget)
+            active_processor = processor
+            model_file_bytes = file_bytes
+            if triage.sliced:
+                model_file_bytes = processor.create_slice(list(triage.selected_indices))
+                ctx.file_bytes = model_file_bytes
+                raw_doc = getattr(processor, "_document", None)
+                sliced_doc = (
+                    slice_sandboxed_pdf(raw_doc, triage.selected_indices)
+                    if isinstance(raw_doc, SandboxedPdf)
+                    else None
+                )
+                active_processor = PdfProcessor(
+                    model_file_bytes,
+                    document=sliced_doc,
+                    config=self._config,
+                )
+                triage_meta = triage.audit_metadata()
+                ctx.usage_metadata["packet_triage"] = triage_meta
+                self._record_run_step(
+                    ctx,
+                    "packet_triage",
+                    "success",
+                    metadata=triage_meta,
+                )
+
             context_started = time.perf_counter()
-            uploaded_file = self._upload_document(file_bytes, status_callback)
+            uploaded_file = self._upload_document(model_file_bytes, status_callback)
             self._record_run_step(
                 ctx,
                 "gemini_context",
@@ -308,8 +337,8 @@ class ExtractionPipeline:
             if (
                 routing_needs_llm_classifier(
                     user_policy_type,
-                    infer_document_type_hint(processor),
-                    infer_policy_type_hint(processor),
+                    infer_document_type_hint(active_processor),
+                    infer_policy_type_hint(active_processor),
                     user_document_type,
                 )
                 and status_callback
@@ -318,7 +347,7 @@ class ExtractionPipeline:
 
             routing_started = time.perf_counter()
             decision = resolve_routing(
-                processor=processor,
+                processor=active_processor,
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
                 classify_fn=lambda: self._classify(ctx, uploaded_file),
@@ -347,7 +376,7 @@ class ExtractionPipeline:
                 outcome = non_extractable_outcome(
                     self._observer,
                     ctx,
-                    processor,
+                    active_processor,
                     started_at,
                 )
                 self._finish_run(
@@ -376,7 +405,7 @@ class ExtractionPipeline:
             )
             carrier_ctx = build_carrier_context(
                 self.kb,
-                early_text_lower=processor.early_page_text_lower(),
+                early_text_lower=active_processor.early_page_text_lower(),
                 doc_type=ctx.classification.get("document_type", "unknown"),
                 policy_type=decision.scoped_policy_type or ctx.policy_type,
                 extraction_goal=extraction_goal,
@@ -491,7 +520,7 @@ class ExtractionPipeline:
                     strategy_decision.signals.file_valid
                     and strategy_decision.signals.document_kind_hint == "scanned"
                 ):
-                    early_text = processor.early_page_text_lower()
+                    early_text = active_processor.early_page_text_lower()
                     if (
                         not isinstance(early_text, str) or not early_text.strip()
                     ) and "grounding_uncheckable_no_text" not in schema_flags:
@@ -509,7 +538,7 @@ class ExtractionPipeline:
                     final_result["product_data"] = copy.deepcopy(dict(product_data))
             else:
                 assembly_started = time.perf_counter()
-                final_result = assemble_extraction_result(ctx, processor)
+                final_result = assemble_extraction_result(ctx, active_processor)
                 self._record_run_step(
                     ctx,
                     "assembly",
@@ -523,7 +552,7 @@ class ExtractionPipeline:
                         or decision.scoped_policy_type
                     )
                     coverage_text_signals = collect_coverage_text_signals(
-                        processor,
+                        active_processor,
                         final_policy_type,
                     )
                     ctx.usage_metadata["coverage_text_signal_count"] = len(coverage_text_signals)
@@ -535,10 +564,21 @@ class ExtractionPipeline:
                         final_result.setdefault("extraction_audit", {})["coverage_signal_audit"] = (
                             signal_warnings
                         )
-                final_result["field_evidence"] = build_field_evidence(processor, final_result)
+                final_result["field_evidence"] = build_field_evidence(
+                    active_processor, final_result
+                )
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
+
+            if triage.sliced and isinstance(final_result, dict):
+                triage_audit = final_result.setdefault("extraction_audit", {})
+                if isinstance(triage_audit, dict):
+                    triage_audit["packet_triage"] = copy.deepcopy(triage.audit_metadata())
+                    quality_flags = list(triage_audit.get("quality_flags") or [])
+                    if "packet_pages_omitted" not in quality_flags:
+                        quality_flags.append("packet_pages_omitted")
+                    triage_audit["quality_flags"] = quality_flags
 
             if unexpected_finish_reason is not None:
                 final_result.setdefault("extraction_audit", {})["provider_finish_reason"] = (
@@ -974,6 +1014,7 @@ class ExtractionPipeline:
             validate_coverage_signal_omissions(final_result, findings)
             validate_premium_anomaly(final_result, findings)
             validate_scanned_document_ungrounded(final_result, findings)
+            validate_truncated_packet(final_result, findings)
             cls = final_result.get("classification")
             cls_map = cls if isinstance(cls, dict) else {}
             doc = str(cls_map.get("document_type") or "").strip().lower()

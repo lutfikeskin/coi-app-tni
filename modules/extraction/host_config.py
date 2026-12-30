@@ -16,7 +16,11 @@ except ImportError:  # pragma: no cover - celery is a runtime dependency of the 
         """Placeholder so the pipeline imports without Celery."""
 
 
-from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, DEFAULT_MAX_PDF_PAGES
+from core.application.pdf_upload import (
+    DEFAULT_MAX_MODEL_PAGES,
+    DEFAULT_MAX_PDF_BYTES,
+    DEFAULT_MAX_PDF_PAGES,
+)
 from core.constants import GEMINI_MAX_OUTPUT_TOKENS
 from core.platform.config import (
     extraction_decision_routing_enabled,
@@ -37,6 +41,7 @@ def app_extractor_config(env: Mapping[str, str] | None = None) -> ExtractorConfi
     limits = PdfSandboxLimits.from_env(env)
     return ExtractorConfig(
         max_pages=DEFAULT_MAX_PDF_PAGES,
+        max_model_pages=DEFAULT_MAX_MODEL_PAGES,
         max_file_bytes=DEFAULT_MAX_PDF_BYTES,
         pdf_sandbox_timeout_seconds=limits.timeout_seconds,
         pdf_sandbox_max_memory_mb=limits.max_memory_mb,
