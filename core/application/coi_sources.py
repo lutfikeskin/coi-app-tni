@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from core import business_time
 from core.application.coi_coverage_overrides import CoiCoverageFormInput
 from core.application.coi_slots import (
+    SLOT_LABELS,
     SLOT_ORDER,
     allocate_insurer_letters,
     evaluate_policy_coi_eligibility,
@@ -40,6 +41,7 @@ class SlotChoices:
     options: dict[str, list[Source]]
     exclusions: tuple[str, ...]
     recorded_gl: bool = False
+    primary_conflicts: frozenset[str] = frozenset()
 
     def defaults(self, primary, *, lienholder=False, siblings=True):
         selected = {}
@@ -91,19 +93,38 @@ def _scope(portfolio, tenant, *conditions):
     )
 
 
+def _limit_values(policy, codes, column):
+    return {getattr(c, column) for c in policy.coverages if c.coverage_code in codes} - {None}
+
+
+def _conflicting(policy, code, *columns):
+    return any(len(_limit_values(policy, {code}, column)) > 1 for column in columns)
+
+
 def _slot_labels(policy, data):
+    """A None label means conflicting records. An empty label means no recorded amounts."""
     codes = [c.coverage_code for c in policy.coverages]
     if data["gl_occurrence_limit"] and all(
         codes.count(code) == 1 for code in set(codes) if code and code.startswith("GL_")
     ):
-        yield (
-            "gl",
-            " / ".join(filter(None, (data["gl_occurrence_limit"], data["gl_general_aggregate"]))),
+        conflict = data["gl_med_exp_limit"] and _conflicting(policy, "MED_PAY", "per_person")
+        label = " / ".join(
+            filter(None, (data["gl_occurrence_limit"], data["gl_general_aggregate"]))
         )
+        yield "gl", None if conflict else label
     if data["has_auto_liability"] and data["liability_limit"]:
-        yield "auto", data["liability_limit"]
+        conflict = (
+            _conflicting(policy, "AUTO_LIAB_CSL", "combined_single_limit")
+            or _conflicting(policy, "AUTO_LIAB_BI", "per_person", "per_accident")
+            or _conflicting(policy, "AUTO_LIAB_PD", "per_occurrence")
+        )
+        yield "auto", None if conflict else data["liability_limit"]
     if data["cargo_limit"]:
-        yield "cargo", data["cargo_limit"]
+        conflict = any(
+            _conflicting(policy, code, "per_occurrence", "deductible")
+            for code in ("CARGO_LEGAL_LIAB", "CARGO_REEFER")
+        )
+        yield "cargo", None if conflict else data["cargo_limit"]
     if any(code in {"COMP", "COLL", "APD"} for code in codes):
         yield "physical_damage", "Vehicle schedule"
     if data["non_trucking_liability_limit"] and sum(c in NON_TRUCKING_CODES for c in codes) == 1:
@@ -147,12 +168,15 @@ def _slot_labels(policy, data):
 
 
 def _recorded_limits(policy, data, specs):
+    limits = {}
     for field, (codes, column) in specs.items():
-        values = {getattr(c, column) for c in policy.coverages if c.coverage_code in codes}
-        values.discard(None)
-        if len(values) == 1:
-            data[field] = format_limit_for_pdf(values.pop())
-    return " / ".join(data[key] for key in specs if key in data)
+        values = _limit_values(policy, codes, column)
+        if len(values) > 1:
+            return None
+        if values:
+            limits[field] = format_limit_for_pdf(values.pop())
+    data.update(limits)
+    return " / ".join(limits.values())
 
 
 def customer_policies(portfolio, customer_id, tenant_id):
@@ -165,7 +189,10 @@ def customer_policies(portfolio, customer_id, tenant_id):
     ]
     if len(active) <= 1:
         return active
-    lines = {p.id: dict(_slot_labels(p, COIService.build_generation_payload(p))) for p in active}
+    lines = {}
+    for policy in active:
+        labels = _slot_labels(policy, COIService.build_generation_payload(policy))
+        lines[policy.id] = {slot for slot, label in labels if label is not None}
     ambiguous = {slot for slot in SLOT_ORDER if sum(slot in items for items in lines.values()) > 1}
     for slot in ("auto", *SLOT_ORDER):
         for p in active:
@@ -178,6 +205,7 @@ def source_options(portfolio, primary):
     today = business_time.today()
     options = {}
     exclusions = []
+    primary_conflicts = set()
     recorded_gl = False
     conditions = []
     if getattr(primary, "customer_id", None):
@@ -228,13 +256,20 @@ def source_options(portfolio, primary):
         data = COIService.build_generation_payload(policy)
         title = f"{data['carrier_name']} · {policy.policy_number} · {policy.effective_date} – {policy.expiration_date}"
         for slot, limit in _slot_labels(policy, data):
+            if limit is None:
+                exclusions.append(
+                    f"{policy.policy_number} · Conflicting {SLOT_LABELS[slot]} limits"
+                )
+                if policy is primary:
+                    primary_conflicts.add(slot)
+                continue
             label = f"{title} · {limit}" if limit else title
             if status.future:
                 label += " · Future"
             options.setdefault(slot, []).append(
                 Source(key, label, policy, data, status.warning, status.active)
             )
-    return SlotChoices(options, tuple(exclusions), recorded_gl)
+    return SlotChoices(options, tuple(exclusions), recorded_gl, frozenset(primary_conflicts))
 
 
 def selected_sources(portfolio, primary, keys):
@@ -271,6 +306,10 @@ def resolve_coverage(portfolio, primary, coverage, coi_type):
     ):
         if not enabled or slot in sources:
             continue
+        if slot in choices.primary_conflicts:
+            raise ApplicationValidationError(
+                f"Conflicting {SLOT_LABELS[slot]} limits. Correct the policy before issuing a COI."
+            )
         own = next((s for s in choices.options.get(slot, ()) if s.policy is primary), None)
         if own:
             sources[slot] = own

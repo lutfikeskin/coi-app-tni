@@ -179,6 +179,65 @@ def test_symmetric_defaults_and_actual_pdf(portfolio, monkeypatch, anchor):
     assert fields["OtherPolicy_CoverageLimitAmount"] == "$150,000 Cargo\n$1,500 Ded"
 
 
+@pytest.mark.parametrize(
+    ("slot", "code", "limits"),
+    [
+        ("umbrella", "UMBRELLA", {"per_occurrence": 1_000_000, "aggregate": 2_000_000}),
+        ("umbrella", "EXCESS_AGGREGATE", {"aggregate": 5_000_000}),
+        ("wc", "EL_EACH_ACCIDENT", {"per_accident": 500_000}),
+        ("wc", "WC_DISEASE_EACH_EMPLOYEE", {"per_person": 500_000}),
+        ("wc", "WC_DISEASE_POLICY", {"aggregate": 500_000}),
+        ("auto", "AUTO_LIAB_CSL", {"combined_single_limit": 2_000_000}),
+        ("gl", "MED_PAY", {"per_person": 5_000}),
+        ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 250_000}),
+        ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 150_000, "deductible": 3_000}),
+    ],
+)
+def test_conflicting_recorded_limits_exclude_entire_source(portfolio, slot, code, limits):
+    session = portfolio.session
+    anchor = "gl" if slot == "auto" else "auto"
+    primary, disputed = seed_lines(session, slots=(anchor, slot)).values()
+    if slot == "umbrella":
+        disputed.coverages[0].aggregate = 2_000_000
+    disputed.coverages.append(Coverage(coverage_code=code, **limits))
+    session.flush()
+
+    query = CoiQueryService(session)
+    choices = source_options(query.portfolio, primary)
+    assert slot not in choices.options
+    assert slot not in choices.defaults(primary)
+    assert any(disputed.policy_number in msg and "Conflicting" in msg for msg in choices.exclusions)
+    assert slot not in source_options(query.portfolio, disputed).options
+    assert slot not in _prepare(session, primary).payload["line_sources"]
+
+    key = f"{primary.id}.{primary.version}.{disputed.id}.{disputed.version}"
+    with pytest.raises(ApplicationValidationError) as exc:
+        _prepare(session, primary, coverage=CoiCoverageFormInput(slot_sources={slot: key}))
+    assert exc.value.error_code == "coi.source_unavailable"
+
+    # Legacy checkbox submissions must not re-enable a disputed primary limit.
+    flags = {"auto": "has_auto_liability", "cargo": "has_cargo", "gl": "has_general_liability"}
+    if slot in flags:
+        assert not getattr(query.compose_defaults(disputed), flags[slot])
+        with pytest.raises(ApplicationValidationError, match="Conflicting"):
+            _prepare(session, disputed, coverage=CoiCoverageFormInput(**{flags[slot]: True}))
+
+
+def test_matching_and_missing_recorded_limits_still_render(portfolio, monkeypatch):
+    session = portfolio.session
+    umbrella, wc = seed_lines(session, slots=("umbrella", "wc")).values()
+    umbrella.coverages.append(Coverage(coverage_code="EXCESS_OCCURRENCE", per_occurrence=3_000_000))
+    wc.coverages.append(Coverage(coverage_code="WC_EACH_ACCIDENT", per_accident=250_000))
+    wc.coverages[1].per_person = None
+    fields = _fields(monkeypatch, _prepare(session, umbrella))
+    assert fields["ExcessUmbrella_Umbrella_EachOccurrenceAmount"] == "$3,000,000"
+    assert fields["ExcessUmbrella_Umbrella_AggregateAmount"] == "$4,000,000"
+    prefix = "WorkersCompensationEmployersLiability_EmployersLiability_"
+    assert fields[prefix + "EachAccidentLimitAmount"] == "$250,000"
+    assert fields[prefix + "DiseaseEachEmployeeLimitAmount"] == ""
+    assert fields[prefix + "DiseasePolicyLimitAmount"] == "$550,000"
+
+
 @pytest.mark.parametrize("missing_carrier", [False, True])
 def test_primary_insurer_edits_reach_pdf_without_changing_policy(
     portfolio, monkeypatch, missing_carrier

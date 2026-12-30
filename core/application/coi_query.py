@@ -468,7 +468,11 @@ class CoiQueryService:
         choices = source_options(self.portfolio, policy)
         defaults = choices.defaults(policy, lienholder=lienholder, siblings=siblings)
         has_gl, has_auto = _liability_defaults(payload)
-        has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
+        has_gl = has_gl and "gl" not in choices.primary_conflicts
+        has_auto = has_auto and "auto" not in choices.primary_conflicts
+        has_cargo = "cargo" not in choices.primary_conflicts and has_meaningful_limit(
+            payload.get("cargo_limit")
+        )
         has_reefer = bool(
             payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
         )
