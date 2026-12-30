@@ -11,7 +11,7 @@ from policyextract.ontology.limits import (
     derive_legacy_gl_flat_fields,
     has_general_liability_from_flat,
 )
-from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
+from policyextract.ontology.normalization import coerce_limit_int
 from policyextract.registry.capabilities import GL_FLAT_LIMIT_REPAIR, has_capability
 
 from .coverage_text_candidates import _page_lines
@@ -278,6 +278,42 @@ def _extract_labeled_limits(
         )
 
 
+_GL_SLASH_TOKEN = (
+    r"(?:"
+    r"\$\s*[0-9][0-9,]*(?:\.\d+)?\s*[kmb]?"
+    r"|"
+    r"[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.\d+)?"
+    r"|"
+    r"[0-9][0-9,]*(?:\.\d+)?\s*[kmb]"
+    r")"
+)
+_GL_SLASH_LIMIT_RE = re.compile(
+    rf"(?<![A-Za-z0-9/.-])({_GL_SLASH_TOKEN})\s*/\s*({_GL_SLASH_TOKEN})(?![A-Za-z0-9/.-])",
+    flags=re.IGNORECASE,
+)
+_MIN_GL_SLASH_LIMIT = 10_000
+
+
+def _extract_gl_slash_limits(text: str) -> tuple[int | None, int | None]:
+    """Parse genuine monetary GL slash limits (e.g. $1,000,000/$2,000,000 or 1M/2M).
+
+    Ignores calendar dates (01/01/2026, 2026/01/01, 01/01/26) and form edition
+    codes (04/13) by requiring explicit monetary formatting on both halves and
+    rejecting non-limit small integers.
+    """
+    for match in _GL_SLASH_LIMIT_RE.finditer(text or ""):
+        left = coerce_limit_int(match.group(1))
+        right = coerce_limit_int(match.group(2))
+        if (
+            left is not None
+            and right is not None
+            and left >= _MIN_GL_SLASH_LIMIT
+            and right >= _MIN_GL_SLASH_LIMIT
+        ):
+            return left, right
+    return None, None
+
+
 def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[str, Any]:
     """Extract explicit CGL section limits as flat policy repair fields."""
     if not has_capability(policy_type, GL_FLAT_LIMIT_REPAIR):
@@ -290,29 +326,30 @@ def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[s
         chunks = _section_chunks(lines)
         sections_seen += len(chunks)
         for chunk in chunks:
-            occurrence, aggregate = parse_slash_limits(chunk)
-            _record_limit(
-                out,
-                audit,
-                field="gl_occurrence_limit",
-                amount=occurrence,
-                page_index=page_index,
-                matched_text=chunk,
-            )
-            _record_limit(
-                out,
-                audit,
-                field="gl_general_aggregate",
-                amount=aggregate,
-                page_index=page_index,
-                matched_text=chunk,
-            )
             _extract_labeled_limits(
                 out,
                 audit,
                 text=chunk,
                 page_index=page_index,
             )
+            if "gl_occurrence_limit" not in out or "gl_general_aggregate" not in out:
+                occurrence, aggregate = _extract_gl_slash_limits(chunk)
+                _record_limit(
+                    out,
+                    audit,
+                    field="gl_occurrence_limit",
+                    amount=occurrence,
+                    page_index=page_index,
+                    matched_text=chunk,
+                )
+                _record_limit(
+                    out,
+                    audit,
+                    field="gl_general_aggregate",
+                    amount=aggregate,
+                    page_index=page_index,
+                    matched_text=chunk,
+                )
     if sections_seen and not audit:
         audit.append(
             {

@@ -21,7 +21,11 @@ from policyextract.model.from_payload import (
     content_from_normalized_payload,
     flatten_product_data_to_extensions,
 )
-from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
+from policyextract.ontology.limits import (
+    apply_derived_limit_display,
+    format_policy_limits,
+    resolve_policy_limits,
+)
 from policyextract.ontology.normalization import COVERAGE_ALIAS_MAP
 from policyextract.pdf.packet_triage import triage_packet_pages
 from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
@@ -113,6 +117,85 @@ def test_resolve_policy_limits_preserves_descriptors_and_never_fabricates_or_lea
     auto_formatted = format_policy_limits(resolve_policy_limits(auto_only))
     assert auto_formatted["med_pay_limit"] == "$5,000"
     assert auto_formatted["gl_med_exp_limit"] == ""
+
+
+def test_mixed_auto_gl_vehicle_and_unattributed_med_pay_never_leak_into_gl_med_exp():
+    # 1. Mixed Commercial Auto + GL with vehicle-scoped MED_PAY (dict & ORM-style).
+    mixed_vehicle_dict = SimpleNamespace(
+        policy_type="commercial_auto",
+        coverages=[
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1_000_000}},
+            {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1_000_000}},
+            {
+                "coverage_code": "MED_PAY",
+                "limits": {"per_person": 10_000},
+                "vehicle_vin": "1FUJHHDR1RL000001",
+            },
+        ],
+    )
+    mixed_vehicle_fmt = format_policy_limits(resolve_policy_limits(mixed_vehicle_dict))
+    assert mixed_vehicle_fmt["med_pay_limit"] == "$10,000"
+    assert mixed_vehicle_fmt["gl_med_exp_limit"] == ""
+
+    mixed_vehicle_orm = SimpleNamespace(
+        policy_type="commercial_auto",
+        coverages=[
+            SimpleNamespace(coverage_code="AUTO_LIAB_CSL", combined_single_limit=1_000_000),
+            SimpleNamespace(coverage_code="GL_OCCURRENCE", per_occurrence=1_000_000),
+            SimpleNamespace(coverage_code="MED_PAY", per_person=10_000, vehicle_id=42),
+        ],
+    )
+    assert format_policy_limits(resolve_policy_limits(mixed_vehicle_orm))["gl_med_exp_limit"] == ""
+
+    # 2. apply_derived_limit_display preserves repaired GL med exp ($5,000) instead of
+    # overwriting it with vehicle Auto MED_PAY ($10,000).
+    mixed_policy_dict = {
+        "policy_type": "commercial_auto",
+        "gl_med_exp_limit": "$5,000",
+    }
+    apply_derived_limit_display(mixed_policy_dict, mixed_vehicle_dict.coverages)
+    assert mixed_policy_dict["gl_med_exp_limit"] == "$5,000"
+    assert mixed_policy_dict["med_pay_limit"] == "$10,000"
+
+    # 3. Mixed Auto + GL with unattributed policy-level MED_PAY fails closed (stays unset).
+    mixed_unattributed = SimpleNamespace(
+        policy_type="commercial_auto",
+        coverages=[
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1_000_000}},
+            {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1_000_000}},
+            {"coverage_code": "MED_PAY", "limits": {"per_person": 5_000}},
+        ],
+    )
+    assert format_policy_limits(resolve_policy_limits(mixed_unattributed))["gl_med_exp_limit"] == ""
+
+    # 4. Standalone general_liability with unattached MED_PAY resolves cleanly, while a
+    # vehicle-scoped MED_PAY row is still rejected.
+    standalone_gl = SimpleNamespace(
+        policy_type="general_liability",
+        coverages=[
+            {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1_000_000}},
+            {"coverage_code": "MED_PAY", "limits": {"per_person": 5_000}},
+        ],
+    )
+    assert (
+        format_policy_limits(resolve_policy_limits(standalone_gl))["gl_med_exp_limit"] == "$5,000"
+    )
+
+    standalone_gl_vehicle_med = SimpleNamespace(
+        policy_type="general_liability",
+        coverages=[
+            {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1_000_000}},
+            {
+                "coverage_code": "MED_PAY",
+                "limits": {"per_person": 10_000},
+                "vehicle_vin": "1FUJHHDR1RL000001",
+            },
+        ],
+    )
+    assert (
+        format_policy_limits(resolve_policy_limits(standalone_gl_vehicle_med))["gl_med_exp_limit"]
+        == ""
+    )
 
 
 def test_gl_flat_limits_repair_and_backfill_on_standalone_cgl_declarations():

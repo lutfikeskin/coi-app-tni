@@ -715,7 +715,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     enrich_statutory_policy_display(final)
 
     assign_sole_vehicle(final["coverages"], final["vehicles"])
-    apply_derived_limit_display(final["policy"], final["coverages"])
+    apply_derived_limit_display(final["policy"], final["coverages"], policy_type=ctx.policy_type)
 
     final["audits"]["premium"] = audit_premium_vs_fleet(
         premium_str=final["policy"].get("premium"),

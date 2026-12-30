@@ -159,7 +159,8 @@ def _derive_flat_targets(
                 )
 
     if "MED_PAY" not in have_codes:
-        v = flat.get("med_pay_limit") or flat.get("gl_med_exp_limit")
+        use_gl_med_exp = has_capability(policy_type, GL_BACKFILL)
+        v = flat.get("med_pay_limit") or (flat.get("gl_med_exp_limit") if use_gl_med_exp else None)
         amt = coerce_limit_int(v)
         v_str = str(v).strip().lower() if v is not None else ""
         if amt or v_str == "included":

@@ -833,7 +833,7 @@ FROZEN: dict[str, Frozen] = {
         USAGE_PA_DEC,
     ),
     "general_liability_dec": Frozen(
-        "572c5ba7fb7abe2506b44000c760252476f21c4e04c2ce02e8d9545b6dd397fd",
+        "127b8ff7287f501a79fae25e33cfb832e074c8f001da80324e7e0aa0de3084b7",
         ((ONE_SHOT, REQ_GL_DEC_PINNED),),
         USAGE_GL_DEC,
     ),
@@ -858,7 +858,7 @@ FROZEN: dict[str, Frozen] = {
         {**USAGE_PA_DEC, "extraction_mode": "auto"},
     ),
     "hinted_general_liability_dec": Frozen(
-        "b3740895dbc4a245272573b39bdac5b1c3e3d5b058b622a7f4e918384295895a",
+        "254b543a93d03bbdd7ce95d63c4f9f4b6d8aae642094a6c53caa9d1c764e64e3",
         ((ONE_SHOT, REQ_GL_DEC_UNPINNED),),
         {**USAGE_GL_DEC, "extraction_mode": "auto"},
     ),

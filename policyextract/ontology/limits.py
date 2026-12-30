@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -27,7 +28,11 @@ from policyextract.ontology.registry import (
     summarize_reefer,
     summarize_um_uim,
 )
-from policyextract.registry.capabilities import COI_GENERAL_LIABILITY_LINE, has_capability
+from policyextract.registry.capabilities import (
+    COI_AUTO_LINE,
+    COI_GENERAL_LIABILITY_LINE,
+    has_capability,
+)
 
 GL_FLAT_REPAIR_FIELDS = (
     "gl_occurrence_limit",
@@ -140,6 +145,30 @@ def _is_non_trucking_coverage(coverage: dict) -> bool:
     )
 
 
+def _is_vehicle_scoped_coverage(coverage: Mapping[str, Any]) -> bool:
+    if coverage.get("vehicle_id") is not None:
+        return True
+    vin = str(coverage.get("vehicle_vin") or "").strip()
+    return bool(vin)
+
+
+def _summarize_gl_med_exp(covs: list[dict]) -> LimitSlot:
+    unattached_med_pay = [
+        c
+        for c in covs
+        if c.get("coverage_code") == "MED_PAY" and not _is_vehicle_scoped_coverage(c)
+    ]
+    if not unattached_med_pay:
+        return LimitSlot()
+    med_text = summarize_med_pay(unattached_med_pay)
+    if med_text:
+        if med_text == "Included":
+            return LimitSlot(descriptor="Included")
+        return LimitSlot(amount=coerce_limit_int(med_text))
+    descriptor = _first_coverage_descriptor(unattached_med_pay, "MED_PAY")
+    return LimitSlot(descriptor=descriptor) if descriptor else LimitSlot()
+
+
 def coverage_to_dict(coverage: Any) -> dict:
     if isinstance(coverage, dict):
         return {
@@ -166,7 +195,7 @@ def coverage_to_dict(coverage: Any) -> dict:
         "combined_single_limit": getattr(coverage, "combined_single_limit", None),
         "aggregate": getattr(coverage, "aggregate", None),
     }
-    return {
+    out = {
         "coverage_code": getattr(coverage, "coverage_code", None),
         "family": getattr(coverage, "family", None),
         "type": getattr(coverage, "type", None),
@@ -179,6 +208,13 @@ def coverage_to_dict(coverage: Any) -> dict:
         "limit_per_accident": getattr(coverage, "limit_per_accident", None),
         "limit_property_damage": getattr(coverage, "limit_property_damage", None),
     }
+    vehicle_id = getattr(coverage, "vehicle_id", None)
+    if vehicle_id is not None:
+        out["vehicle_id"] = vehicle_id
+    vehicle_vin = getattr(coverage, "vehicle_vin", None)
+    if vehicle_vin:
+        out["vehicle_vin"] = vehicle_vin
+    return out
 
 
 def coverages_to_dict_list(policy: Any) -> list[dict]:
@@ -188,9 +224,13 @@ def coverages_to_dict_list(policy: Any) -> list[dict]:
     return [enrich_coverage_from_registry(coverage_to_dict(c)) for c in rows]
 
 
-def resolve_limits_from_coverages(coverages: list) -> PolicyLimitView:
+def resolve_limits_from_coverages(
+    coverages: list, *, policy_type: str | None = None
+) -> PolicyLimitView:
     """Resolve limits from an in-memory coverages list (extraction review JSON)."""
-    return resolve_policy_limits(SimpleNamespace(coverages=coverages or []))
+    return resolve_policy_limits(
+        SimpleNamespace(coverages=coverages or [], policy_type=policy_type)
+    )
 
 
 def resolve_policy_limits(policy: Any) -> PolicyLimitView:
@@ -280,18 +320,6 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
         else:
             view.med_pay = LimitSlot(amount=coerce_limit_int(med_text))
 
-    is_gl_policy = view.has_general_liability or has_capability(
-        getattr(policy, "policy_type", None), COI_GENERAL_LIABILITY_LINE
-    )
-    if is_gl_policy:
-        if view.med_pay.has_value():
-            view.gl_med_exp = LimitSlot(
-                amount=view.med_pay.amount,
-                descriptor=view.med_pay.descriptor,
-            )
-        elif med_descriptor := _first_coverage_descriptor(covs, "MED_PAY"):
-            view.gl_med_exp = LimitSlot(descriptor=med_descriptor)
-
     pip_text = summarize_pip(covs)
     if pip_text:
         view.pip = LimitSlot(amount=coerce_limit_int(pip_text))
@@ -308,6 +336,28 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
             view.coll_deductible = LimitSlot(amount=coerce_limit_int(coll))
         elif coll == "Exists":
             view.coll_deductible = LimitSlot(descriptor="Exists")
+
+    # Resolve GL Medical Expense ONLY when MED_PAY is positively attributable to
+    # GL (standalone GL or unambiguous GL-only coverages with no auto coverages
+    # and no vehicle-scoped rows). On mixed Auto+GL policies, fail closed so
+    # Auto MED_PAY never leaks into or overwrites GL Medical Expense.
+    policy_type = str(getattr(policy, "policy_type", None) or "").strip().lower()
+    is_standalone_gl_policy = has_capability(policy_type, COI_GENERAL_LIABILITY_LINE)
+    is_auto_policy = bool(policy_type) and has_capability(policy_type, COI_AUTO_LINE)
+    has_auto_coverages = (
+        view.has_auto_liability
+        or view.has_non_trucking_liability
+        or view.has_full_collision
+        or view.um_uim.has_value()
+        or view.pip.has_value()
+        or any(_is_vehicle_scoped_coverage(c) for c in covs)
+    )
+    if (
+        not is_auto_policy
+        and not has_auto_coverages
+        and (is_standalone_gl_policy or (not policy_type and view.has_general_liability))
+    ):
+        view.gl_med_exp = _summarize_gl_med_exp(covs)
 
     return view
 
@@ -466,16 +516,21 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     }
 
 
-def derive_policy_limit_display(coverages: list) -> dict[str, str | bool]:
+def derive_policy_limit_display(
+    coverages: list, *, policy_type: str | None = None
+) -> dict[str, str | bool]:
     """Return formatted flat limit fields from structured coverage rows."""
-    return format_policy_limits(resolve_limits_from_coverages(coverages))
+    return format_policy_limits(resolve_limits_from_coverages(coverages, policy_type=policy_type))
 
 
-def apply_derived_limit_display(policy: dict, coverages: list) -> None:
+def apply_derived_limit_display(
+    policy: dict, coverages: list, *, policy_type: str | None = None
+) -> None:
     """Overwrite flat limit keys when coverages[] is non-empty."""
     if not coverages:
         return
-    derived = derive_policy_limit_display(coverages)
+    resolved_policy_type = policy_type if policy_type is not None else policy.get("policy_type")
+    derived = derive_policy_limit_display(coverages, policy_type=resolved_policy_type)
     for key in FLAT_LIMIT_POLICY_KEYS:
         if key not in derived:
             continue

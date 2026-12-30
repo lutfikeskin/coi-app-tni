@@ -205,6 +205,72 @@ def test_gl_flat_limits_parses_limits_without_dollar_signs():
     assert limits["gl_med_exp_limit"] == "$5,000"
 
 
+def test_gl_flat_limits_ignores_policy_period_dates_and_extracts_real_limits():
+    with_limits = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Policy Period: 01/01/2026 to 01/01/2027",
+                    "Each Occurrence Limit $1,000,000",
+                    "General Aggregate Limit $2,000,000",
+                ]
+            )
+        ]
+    )
+    limits = extract_general_liability_flat_limits(with_limits, "general_liability")
+    assert limits["gl_occurrence_limit"] == "$1,000,000"
+    assert limits["gl_general_aggregate"] == "$2,000,000"
+
+    dates_only = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Policy Period: 01/01/2026 to 01/01/2027",
+                    "Effective Date: 01/01/26 Expiration Date: 01/01/27",
+                    "Form CG 00 01 04/13",
+                ]
+            )
+        ]
+    )
+    empty = extract_general_liability_flat_limits(dates_only, "general_liability")
+    assert "gl_occurrence_limit" not in empty
+    assert "gl_general_aggregate" not in empty
+
+
+def test_gl_flat_limits_parses_genuine_slash_limits_even_when_dates_precede_them():
+    shorthand_m = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Policy Period: 01/01/2026 to 01/01/2027",
+                    "Commercial General Liability 1M/2M",
+                ]
+            )
+        ]
+    )
+    m_limits = extract_general_liability_flat_limits(shorthand_m, "general_liability")
+    assert m_limits["gl_occurrence_limit"] == "$1,000,000"
+    assert m_limits["gl_general_aggregate"] == "$2,000,000"
+
+    dollar_slash = StubPdfProcessor(
+        [
+            "\n".join(
+                [
+                    "Commercial General Liability Declarations",
+                    "Policy Period: 2026/01/01 to 2027/01/01",
+                    "General Liability $1,000,000/$2,000,000",
+                ]
+            )
+        ]
+    )
+    d_limits = extract_general_liability_flat_limits(dollar_slash, "general_liability")
+    assert d_limits["gl_occurrence_limit"] == "$1,000,000"
+    assert d_limits["gl_general_aggregate"] == "$2,000,000"
+
+
 def test_apply_gl_flat_repairs_ambiguous_multi_policy_skips_all_writes():
     processor = StubPdfProcessor([MEMO_CGL_COLLAPSED_PAGE])
     final = {
