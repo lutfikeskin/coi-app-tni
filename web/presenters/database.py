@@ -321,6 +321,7 @@ class PolicyHistoryChangeView:
 @dataclass(frozen=True)
 class PolicyHistoryEntryView:
     id: int
+    href: str
     entry_key: str
     timestamp: str
     source: str
@@ -337,6 +338,7 @@ class PolicyHistoryEntryView:
 @dataclass(frozen=True)
 class PolicyHistoryView:
     policy_id: int
+    detail_href: str
     page: int
     entries: tuple[PolicyHistoryEntryView, ...]
     selected_entry: PolicyHistoryEntryView | None
@@ -548,8 +550,10 @@ class PolicyLedgerView:
     groups: tuple[LedgerGroupView, ...]
     grouped: bool
     group_toggle_href: str
+    clear_type_href: str
     segments: tuple[LedgerSegmentView, ...]
     columns: tuple[LedgerColumnView, ...]
+    policy_type: str
     query: str
     status: str
     sort: str
@@ -608,8 +612,11 @@ class PolicyPreviewView:
     assign_href: str = ""
 
 
-def _ledger_href(*, query: str, status: str, sort: str, grouped: bool, page: int = 1) -> str:
+def _ledger_href(
+    *, query: str, status: str, sort: str, grouped: bool, page: int = 1, policy_type: str = ""
+) -> str:
     params = {
+        "policy_type": policy_type,
         "query": query,
         "status": status,
         "sort": sort if sort != POLICY_DEFAULT_SORT else "",
@@ -736,6 +743,7 @@ def present_policy_ledger(
             "status": query.status,
             "sort": query.sort,
             "grouped": grouped,
+            "policy_type": query.filters.policy_type,
         }
         values.update(overrides)
         return _ledger_href(**values)
@@ -769,7 +777,7 @@ def present_policy_ledger(
     )
     start_item = (result.page - 1) * result.page_size + 1 if rows else 0
     end_item = start_item + len(rows) - 1 if rows else 0
-    if result.total_items == 0 and query.query:
+    if result.total_items == 0 and (query.query or query.filters.policy_type):
         empty_title = "No policies match this search"
         empty_message = "Try a policy number, insured name, VIN, or Additional Interest."
     elif result.total_items == 0 and query.status:
@@ -787,6 +795,8 @@ def present_policy_ledger(
         groups=groups,
         grouped=grouped,
         group_toggle_href=href(grouped=not grouped),
+        clear_type_href=href(policy_type=""),
+        policy_type=query.filters.policy_type,
         segments=segments,
         columns=columns,
         query=query.query,
@@ -801,7 +811,7 @@ def present_policy_ledger(
         next_href=href(page=result.page + 1) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
-        has_filters=bool(query.query or query.status),
+        has_filters=bool(query.query or query.status or query.filters.policy_type),
     )
 
 
@@ -1435,6 +1445,10 @@ def _premium_total(policies) -> tuple[str, int]:
     return (text.removesuffix(".00")), missing
 
 
+def _policy_back_query(back_href: str) -> str:
+    return urlencode({"back": back_href}) if back_href != "/database/policies" else ""
+
+
 def present_policy_detail(
     policy: PolicyDetail,
     *,
@@ -1451,6 +1465,7 @@ def present_policy_detail(
         back_label = "Review"
     else:
         back_label = "Policies"
+    back_query = _policy_back_query(back_href)
     relative, tone, _bucket = ledger_timing(policy, today or business_time.today())
     return PolicyDetailView(
         policy=policy,
@@ -1458,7 +1473,8 @@ def present_policy_detail(
         term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
         updated_back_href=back_href,
         updated_back_label=back_label,
-        history_href=f"/database/policies/{policy.id}/history",
+        history_href=f"/database/policies/{policy.id}/history"
+        + (f"?{back_query}" if back_query else ""),
         editors={
             "details": present_policy_editor(policy),
             "coverages": present_coverage_editor(policy),
@@ -1787,7 +1803,17 @@ def present_policy_history(
     *,
     policy_id: int,
     selected_entry_key: str | None = None,
+    back_href: str = "/database/policies",
 ) -> PolicyHistoryView:
+    detail_href = f"/database/policies/{policy_id}"
+    back_query = _policy_back_query(back_href)
+
+    def history_href(page: int, entry: str = "") -> str:
+        href = f"{detail_href}/history?page={page}"
+        if entry:
+            href += f"&entry={entry}"
+        return f"{href}&{back_query}" if back_query else href
+
     rendered_entries: list[PolicyHistoryEntryView] = []
     for item in result.items:
         compact = item.display_kind == "bitrix_premium_sync"
@@ -1837,6 +1863,7 @@ def present_policy_history(
         rendered_entries.append(
             PolicyHistoryEntryView(
                 id=item.id,
+                href=history_href(result.page, entry_key),
                 entry_key=entry_key,
                 timestamp=business_time.format_datetime(item.timestamp),
                 source=(
@@ -1870,16 +1897,16 @@ def present_policy_history(
             selected_entry if entry.entry_key == selected_entry.entry_key else entry
             for entry in entries
         )
-    base = f"/database/policies/{policy_id}/history"
     return PolicyHistoryView(
+        detail_href=f"{detail_href}?{back_query}" if back_query else detail_href,
         policy_id=policy_id,
         page=result.page,
         entries=entries,
         selected_entry=selected_entry,
         total_items=result.total_items,
         page_label=f"Page {result.page} of {max(1, result.total_pages)}",
-        previous_href=f"{base}?page={result.page - 1}" if result.has_previous else None,
-        next_href=f"{base}?page={result.page + 1}" if result.has_next else None,
+        previous_href=history_href(result.page - 1) if result.has_previous else None,
+        next_href=history_href(result.page + 1) if result.has_next else None,
     )
 
 

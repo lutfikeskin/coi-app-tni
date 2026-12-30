@@ -5,6 +5,7 @@
     <li>
       <div>
         <a href="{{ row.detail_href }}">Run #{{ row.id }}</a>
+        {% if row.policy_href %}<a href="{{ row.policy_href }}">Open saved policy</a>{% endif %}
         <span>{{ row.document_type }} · {{ row.policy_type }} · {{ row.started_at }}</span>
       </div>
       <span class="status-badge">{{ row.status }}</span>

@@ -71,6 +71,7 @@ class ProcessPoliciesRunRow:
     policy_type: str
     model: str
     policy_id_label: str
+    policy_href: str | None
     detail_href: str
 
 
@@ -112,6 +113,7 @@ class ProcessPoliciesQueueRowView:
     review_href: str | None
     job_href: str
     open_href: str
+    policy_href: str | None
     can_cancel: bool
     can_retry: bool
     can_discard: bool
@@ -377,7 +379,6 @@ class ProcessPoliciesReviewView:
     skip_idempotency_key: str
     disposition_label: str
     disposition_message: str
-    policy_href: str | None
     notice: str
     vehicle_editor: ProcessPoliciesReviewCollectionEditorView | None = None
     driver_editor: ProcessPoliciesReviewCollectionEditorView | None = None
@@ -507,6 +508,17 @@ _QUEUE_STATUS_LABELS = {
 }
 
 
+def saved_policy_id(detail: ExtractionJobDetail) -> int | None:
+    summary = detail.snapshot.result_summary
+    if detail.snapshot.status != JobStatus.SUCCEEDED or summary.get("review_disposition") not in {
+        "saved",
+        "noop_acknowledged",
+    }:
+        return None
+    value = str(summary.get("policy_id") or "")
+    return int(value) if value.isdecimal() and len(value) < 19 else None
+
+
 def _queue_status(detail: ExtractionJobDetail) -> tuple[str, str]:
     """Map job state to the document queue labels."""
 
@@ -580,6 +592,7 @@ def present_process_policies_queue(
             ) or derive_system_review_disposition(None, None)
         review_href = decision.review_href if decision is not None else None
         job_href = f"/policies/process/jobs/{snapshot.job_id}"
+        policy_id = saved_policy_id(detail)
         row = ProcessPoliciesQueueRowView(
             job_uuid=str(snapshot.job_id),
             filename=detail.display_filename or "document.pdf",
@@ -591,6 +604,7 @@ def present_process_policies_queue(
             review_href=review_href,
             job_href=job_href,
             open_href=review_href or job_href,
+            policy_href=f"/database/policies/{policy_id}" if policy_id else None,
             can_cancel=snapshot.status in {JobStatus.QUEUED, JobStatus.RUNNING},
             can_retry=detail.can_retry,
             can_discard=snapshot.status in {JobStatus.FAILED, JobStatus.CANCELLED},
@@ -656,6 +670,7 @@ def present_process_policies_list(
             policy_type=_fmt_policy_type(item.resolved_policy_type),
             model=_fmt_optional(item.extraction_model),
             policy_id_label=_fmt_optional(item.policy_id),
+            policy_href=f"/database/policies/{item.policy_id}" if item.policy_id else None,
             detail_href=f"/policies/process/runs/{item.id}",
         )
         for item in result.items
@@ -935,11 +950,6 @@ def present_process_policies_review(
     elif disposition == "discarded":
         disposition_label = "Discarded"
         disposition_message = "Review discarded without saving."
-    policy_href = (
-        f"/database/policies/{review.review_policy_id}"
-        if review.review_policy_id is not None
-        else None
-    )
     draft_note = (
         "Edits autosave to a server draft so refresh keeps your work. "
         "Dirty-leave warns only when the form differs from the last saved draft."
@@ -1096,7 +1106,6 @@ def present_process_policies_review(
         skip_idempotency_key=review.skip_idempotency_key or str(uuid4()),
         disposition_label=disposition_label,
         disposition_message=disposition_message,
-        policy_href=policy_href,
         notice=notice,
         vehicle_editor=_collection_editor_view(review.vehicle_editor),
         driver_editor=_collection_editor_view(review.driver_editor),

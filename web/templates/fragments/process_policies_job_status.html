@@ -76,6 +76,9 @@
       <a class="secondary-button" href="{{ job.back_href }}">Return to extraction queue</a>
     </div>
 
+    {% elif saved_policy %}
+    {% include "fragments/process_policies_saved.html" %}
+    <a class="secondary-button" href="{{ job.back_href }}">Return to extraction queue</a>
     {% elif job.decision_available %}
     {% set compact = false %}
     {% include "fragments/process_policies_completion.html" %}

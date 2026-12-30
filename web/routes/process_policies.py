@@ -64,6 +64,7 @@ from web.presenters.process_policies import (
     present_process_policies_queue,
     present_process_policies_review,
     present_process_policies_upload,
+    saved_policy_id,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
@@ -233,6 +234,24 @@ def _parse_expected_draft_version(raw) -> int | None:
     return value
 
 
+def _saved_policy(request: Request, context: RequestContext, policy_id: int | None = None):
+    if policy_id is None:
+        params = request.query_params
+        if not any(
+            params.get(flag) == "1"
+            for flag in ("manual_saved", "saved", "prior_saved", "prior_noop")
+        ):
+            return None
+        raw = params.get("policy_id", "")
+        if not raw.isdecimal() or len(raw) > 18:
+            return None
+        policy_id = int(raw)
+    with request.app.state.runtime.unit_of_work() as uow:
+        return request.app.state.runtime.coi_query(uow.session, actor=context.actor).policy_context(
+            policy_id
+        )
+
+
 def _review_page(
     request: Request,
     context: RequestContext,
@@ -264,11 +283,17 @@ def _review_page(
         draft_notice=draft_notice,
         draft_notice_tone=draft_notice_tone,
     )
+    review_context = {
+        "review": view,
+        "saved_policy": _saved_policy(request, context, review.review_policy_id),
+        "no_change": review.review_disposition == "noop_acknowledged",
+        "csrf_token": request.state.web_session.csrf_token,
+    }
     if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_review.html",
-            context={"review": view, "csrf_token": request.state.web_session.csrf_token},
+            context=review_context,
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -276,7 +301,7 @@ def _review_page(
     shell.update(
         {
             "page_title": "Extraction review",
-            "review": view,
+            **review_context,
             "pdfjs_available": pdfjs_available(),
         }
     )
@@ -425,6 +450,9 @@ def _job_status_response(
         return RedirectResponse(view.review_href, status_code=303)
     template_context = {
         "job": view,
+        "saved_policy": _saved_policy(request, context, saved_policy_id(detail)),
+        "no_change": detail.snapshot.result_summary.get("review_disposition")
+        == "noop_acknowledged",
         "csrf_token": request.state.web_session.csrf_token,
     }
     status_fragment = request.url.path.endswith("/status")
@@ -500,7 +528,14 @@ def process_policies_page(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Process Policies", "runs": view, "queue": queue})
+    shell.update(
+        {
+            "page_title": "Process Policies",
+            "runs": view,
+            "queue": queue,
+            "saved_policy": _saved_policy(request, context),
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/process_policies.html",
@@ -782,9 +817,9 @@ def process_policies_job_review(
         notice = "Confirm & Save completed."
     elif request.query_params.get("noop") == "1":
         notice = "Exact match acknowledged with no policy mutation."
-    elif request.query_params.get("prior_saved") == "1":
-        notice = "Previous item saved. Continuing to the next pending review."
-    elif request.query_params.get("prior_noop") == "1":
+    elif request.query_params.get("prior_noop") == "1" and not request.query_params.get(
+        "policy_id"
+    ):
         notice = (
             "Previous item was an exact match with no policy mutation. "
             "Continuing to the next pending review."
@@ -1105,21 +1140,19 @@ async def process_policies_job_save(
             )
         return RedirectResponse("/coi/create", status_code=303)
     next_job_uuid = _oldest_pending_review_job_uuid(request, context, exclude_job_uuid=job_uuid)
-    # After Review → always return to the main workspace, not the per-job review page
+    # Queue saves stay in the workspace. Document review advances to the next pending job.
     is_queue_save = return_to == "queue" or request.headers.get("HX-Request", "").lower() == "true"
-    if result.disposition == "noop_acknowledged":
-        if next_job_uuid and not is_queue_save:
-            return RedirectResponse(
-                _next_review_location(next_job_uuid),
-                status_code=303,
-            )
-        return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
+    no_change = result.disposition == "noop_acknowledged"
     if next_job_uuid and not is_queue_save:
-        return RedirectResponse(
-            _next_review_location(next_job_uuid),
-            status_code=303,
-        )
-    return RedirectResponse(_process_saved_redirect(result.policy_id), status_code=303)
+        location = _next_review_location(next_job_uuid)
+        if result.policy_id is not None:
+            flag = "prior_noop" if no_change else "prior_saved"
+            location += f"?{flag}=1&policy_id={int(result.policy_id)}"
+        return RedirectResponse(location, status_code=303)
+    location = _process_saved_redirect(result.policy_id)
+    if no_change:
+        location += "&noop=1"
+    return RedirectResponse(location, status_code=303)
 
 
 @router.post("/policies/process/jobs/{job_uuid}/skip")
@@ -1200,12 +1233,14 @@ async def process_policies_manual_entry_submit(
     with request.app.state.runtime.unit_of_work() as uow:
         service = request.app.state.runtime.policy_review(uow.session, actor=context.actor)
         payload["account_type"] = service.account_type_for_policy_type(values["policy_type"])
-        success, message = service.save_manual_policy(payload)
-        if success:
+        policy_id, message = service.create_manual_policy(payload)
+        if policy_id is not None:
             uow.commit()
-    if success:
+    if policy_id is not None:
         queue_changed_sync_after_save(request.app.state.runtime)
-        return RedirectResponse("/policies/process?manual_saved=1", status_code=303)
+        return RedirectResponse(
+            f"/policies/process?manual_saved=1&policy_id={policy_id}", status_code=303
+        )
     view = present_process_policies_manual_entry(values=submitted, error=message)
     shell = build_shell_context(request, context)
     shell.update({"page_title": "Manual policy entry", "manual_entry": view})

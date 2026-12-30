@@ -618,9 +618,16 @@ class PolicyPersistenceService:
     def save_manual_policy_from_payload(
         self, policy_payload: dict, *, commit: bool = True
     ) -> tuple[bool, str]:
+        policy_id, message = self.create_manual_policy(policy_payload, commit=commit)
+        return policy_id is not None, message
+
+    def create_manual_policy(
+        self, policy_payload: dict, *, commit: bool = True
+    ) -> tuple[int | None, str]:
+        """Return the exact projection ID, even when carriers share a policy number."""
         policy_number = (policy_payload.get("policy_number") or "").strip()
         if not policy_number:
-            return False, "Policy number is required."
+            return None, "Policy number is required."
 
         existing = self._queries.get_policy_by_number(
             policy_number, policy_payload.get("carrier_name")
@@ -632,7 +639,7 @@ class PolicyPersistenceService:
                 policy=existing,
                 metadata={"source": "manual"},
             )
-            return False, "Skipped duplicate policy number."
+            return None, "Skipped duplicate policy number."
 
         try:
             with write_savepoint(self.session):
@@ -653,14 +660,15 @@ class PolicyPersistenceService:
                     source_system="manual",
                 )
                 if not result.success:
-                    return False, result.message or ""
+                    return None, result.message or ""
+                policy_id = int(result.policy.id)
             if commit:
                 self.session.commit()
-            return True, "Saved policy manually."
+            return policy_id, "Saved policy manually."
         except UnsuccessfulProjectionError as exc:
             if commit:
                 self.session.rollback()
-            return False, exc.message or str(exc) or "Policy projection failed."
+            return None, exc.message or str(exc) or "Policy projection failed."
         except Exception as exc:
             if commit:
                 self.session.rollback()

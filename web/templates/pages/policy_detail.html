@@ -1,7 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <div class="database-page database-detail-page">
-  {% with active_database_tab="policies", database_detail_page=true %}
+  {% with active_database_tab="policies", database_detail_page=true, policies_href=detail.updated_back_href if detail.updated_back_href.startswith("/database/policies?") else "" %}
   {% include "fragments/database_page_header.html" %}
   {% include "fragments/database_tabs.html" %}
   {% endwith %}

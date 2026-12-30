@@ -9,18 +9,18 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from core.audit import AuditActor
 from core.application.canonical_policy_writer import UnsuccessfulProjectionError
+from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.dto.extraction_review import (
     ReviewCollectionOverrides,
     ReviewDispositionResult,
 )
-from core.application.coi_summary_save import flatten_reviewed_coi_summary
+from core.application.extraction_runs import ExtractionRunService
 from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
-from core.application.extraction_runs import ExtractionRunService
+from core.audit import AuditActor
 from core.database import Document
 from core.logger import logger
 
@@ -145,6 +145,7 @@ class PolicyReviewService:
             raise ValueError("Review save requires a job or an extraction payload.")
         from core.application.coi_summary_save import prepare_single_policy_extraction
         from core.application.extraction_review import resolve_review_edits
+
         source = prepare_single_policy_extraction(command.extraction_result)
         resolved = resolve_review_edits(source, command.policy_overrides, command.collections)
         return self.save_reviewed(
@@ -167,6 +168,7 @@ class PolicyReviewService:
 
     def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
         from core.application.policy_factory import prepare_extraction_candidate
+
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
         diff_preview = None
         existing_id = duplicate_info.get("existing_policy_id")
@@ -185,8 +187,11 @@ class PolicyReviewService:
             diff_preview=diff_preview,
             has_existing_policy=has_existing_policy,
             duplicate_action="update_existing" if has_existing_policy else "create_new",
-            prepared_candidate=(diff_preview["prepared_candidate"] if diff_preview else
-                                prepare_extraction_candidate(extraction_result)),
+            prepared_candidate=(
+                diff_preview["prepared_candidate"]
+                if diff_preview
+                else prepare_extraction_candidate(extraction_result)
+            ),
         )
 
     def save_reviewed(
@@ -236,15 +241,14 @@ class PolicyReviewService:
                 payload,
                 commit=False,
                 review_identity=decision,
-                prepared_preview=preview.diff_preview or {"prepared_candidate": preview.prepared_candidate},
+                prepared_preview=preview.diff_preview
+                or {"prepared_candidate": preview.prepared_candidate},
             )
             no_change = False
             if not success and (message or "") == "No changes detected.":
                 success = True
                 no_change = True
-                message = (
-                    "No changes detected — the extracted document matches the current policy."
-                )
+                message = "No changes detected — the extracted document matches the current policy."
             elif success and "customer assignment" in (message or "").casefold():
                 no_change = True
 
@@ -257,9 +261,7 @@ class PolicyReviewService:
                 message=message or "",
                 duplicate_action=action,
                 updated_existing=bool(
-                    has_existing_policy
-                    and action == "update_existing"
-                    and not no_change
+                    has_existing_policy and action == "update_existing" and not no_change
                 ),
                 no_change=no_change,
             )
@@ -326,9 +328,10 @@ class PolicyReviewService:
             copy.deepcopy(policy_payload), commit=commit
         )
 
-    def save_endorsement(
-        self, payload: dict[str, Any], *, commit: bool = True
-    ) -> tuple[bool, str]:
+    def create_manual_policy(self, policy_payload: dict[str, Any]) -> tuple[int | None, str]:
+        return self.persistence.create_manual_policy(copy.deepcopy(policy_payload), commit=False)
+
+    def save_endorsement(self, payload: dict[str, Any], *, commit: bool = True) -> tuple[bool, str]:
         return self.persistence.save_endorsement_from_extraction(
             copy.deepcopy(payload), commit=commit
         )

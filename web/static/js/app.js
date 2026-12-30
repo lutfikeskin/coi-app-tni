@@ -12,6 +12,9 @@
     }
     return params.toString();
   };
+  // randomUUID is unavailable on development hosts served over HTTP.
+  const coiRequestKey = () => Array.from(crypto.getRandomValues(new Uint8Array(18)),
+    (b) => b.toString(16).padStart(2, '0')).join('');
   const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
   // A rejected security token only recovers with the token a fresh page load carries.
   const csrfErrorMessage = (ctx) => {
@@ -30,7 +33,7 @@
   document.body.addEventListener('input', (event) => {
     const form = event.target.form;
     if (form?.id !== 'create-coi-generate-form') return;
-    form.elements.idempotency_key.value = crypto.randomUUID();
+    form.elements.idempotency_key.value = coiRequestKey();
     clearCoiPreview();
     // Reactive controls preview once their new coverage and vehicle fields arrive.
     // A second change timer on blur can otherwise race the native download.
@@ -99,7 +102,7 @@
     if (['create-coi-coverage-section', 'create-coi-operations-section'].includes(section?.id)) {
       clearCoiPreview();
       const form = document.getElementById('create-coi-generate-form');
-      form.elements.idempotency_key.value = crypto.randomUUID();
+      form.elements.idempotency_key.value = coiRequestKey();
       htmx.trigger(form, 'coi-preview');
     }
     const previousVersion = event.detail.ctx.request?.body?.get('version');

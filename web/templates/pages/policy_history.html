@@ -1,6 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<a class="back-link" href="/database/policies/{{ detail.policy.id }}">← Back to policy</a>
+<a class="back-link" href="{{ history.detail_href }}">← Back to policy</a>
 <header class="policy-detail-heading">
   <div>
     <p class="page-kicker">Change record · Policy record #{{ detail.policy.id }}</p>

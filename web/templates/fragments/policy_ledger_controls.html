@@ -1,4 +1,5 @@
 <div id="policy-ledger-controls" class="ledger-controls" data-ledger-controls {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if ledger.policy_type %}<a class="ledger-button-link" href="{{ ledger.clear_type_href }}">Clear {{ ledger.policy_type | replace('_', ' ') }} filter</a>{% endif %}
   <nav class="ledger-segments" aria-label="Policy status">
     {% for segment in ledger.segments %}
     <a href="{{ segment.href }}" hx-get="{{ segment.href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"

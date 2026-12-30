@@ -127,9 +127,6 @@
 .coi-alt .coi-compose-form {
   gap: 0;
 }
-.coi-alt .create-coi-split-form > .coi-generate-actions {
-  padding-top: 14px;
-}
 
 /* Section headings: quieter, one line, ink instead of brand. */
 .coi-alt .coi-card-heading {
@@ -489,9 +486,6 @@
 .coi-alt .coi-preview-panel .pdf-preview-frame iframe {
   height: clamp(520px, calc(100vh - 235px), 960px);
 }
-.coi-alt .coi-preview-panel .coi-generate-actions {
-  margin-top: 8px;
-}
 .coi-alt .coi-preview-awaiting {
   min-height: 120px;
   padding: 20px;
@@ -503,10 +497,10 @@
 }
 
 /* ── Generate row ────────────────────────────────────────────────── */
-.coi-alt .create-coi-split-form > .coi-generate-actions {
+.coi-alt .coi-preview-panel .coi-generate-actions {
   gap: 8px;
 }
-.coi-alt .create-coi-split-form > .coi-generate-actions > .section-empty {
+.coi-alt .coi-preview-panel .coi-generate-actions > .section-empty {
   flex-basis: 100%;
   margin: 2px 0 0;
 }

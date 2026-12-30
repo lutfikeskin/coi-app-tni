@@ -23,6 +23,7 @@ from core.application.dto.policies import (
     CustomerAssignmentContext,
     DashboardPolicySummary,
     PolicyDetail,
+    PolicyFilters,
     PolicySearchQuery,
     PolicySegmentCounts,
     PolicySummary,
@@ -132,8 +133,10 @@ class PortfolioService:
     ) -> PageResult[PolicySummary]:
         return self.query.list_policy_summaries(query)
 
-    def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
-        return self.query.count_policy_segments(search_term)
+    def count_policy_segments(
+        self, search_term: str = "", *, filters: PolicyFilters | None = None
+    ) -> PolicySegmentCounts:
+        return self.query.count_policy_segments(search_term, filters=filters)
 
     def list_needs_customer_assignment(
         self, query: PolicySearchQuery, *, reason: str = ""

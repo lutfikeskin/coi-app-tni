@@ -1,3 +1,4 @@
+{% from "macros/coi_gmail.html" import gmail_action %}
 <div id="create-coi-preview-panel" class="coi-preview-panel" aria-live="polite">
   <div class="section-heading">
     <div>
@@ -24,8 +25,44 @@
   </div>
   {% endif %}
 
-  {% if preview.has_last_good %}
   <div data-coi-preview-content>
+  {% if coi is not defined or coi.compose %}
+  {% set ready = coi.can_generate if coi is defined else preview.has_last_good %}
+  {% set generate_action = coi.generate_action if coi is defined else "/coi/create/generate" %}
+  <div class="coi-generate-actions" role="group" aria-label="Certificate delivery">
+    {% if ready or mode == 'bulk' %}
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="download" class="primary-button"{% if not ready or (mode == 'single' and not preview.has_last_good) %} disabled{% endif %}>{{ 'Generate ZIP' if mode == 'bulk' else 'Download PDF' }}</button>
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button" {{ gmail_action(generate_action, mode == 'single') }} hx-include="#create-coi-generate-form" hx-vals='{"delivery_action":"draft"}' {% if not ready %}disabled{% endif %}>{{ 'Gmail Drafts' if mode == 'bulk' else 'Gmail Draft' }}</button>
+    {% elif coi is defined and coi.can_draft_email %}
+    <form hx-boost="false" method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form" {{ gmail_action(coi.draft_email_action, true) }}>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if coi.draft_recipient %}
+      <input type="hidden" name="recipient" value="{{ coi.draft_recipient }}">
+      {% elif coi.compose and coi.compose.holder_email %}
+      <input type="hidden" name="recipient" value="{{ coi.compose.holder_email }}">
+      {% else %}
+      <input type="hidden" name="allow_blank_recipient" value="1">
+      {% endif %}
+      <button type="submit" class="secondary-button">{{ coi.draft_email_label }}</button>
+    </form>
+    {% elif coi is defined %}
+    <button
+      type="button"
+      class="secondary-button"
+      disabled
+      title="{{ coi.draft_email_disabled_reason or 'Generate a certificate first, then draft an email.' }}"
+    >{{ coi.draft_email_label }}</button>
+    {% endif %}
+    {% if ready %}
+    <p class="section-empty">Gmail drafts include the certificate and email content. The holder email goes to To; the customer email is added to CC when available. Review and send in Gmail.</p>
+    {% endif %}
+    {% if not ready and not preview.errors %}
+    <p class="section-empty">Select a certificate holder to enable the PDF preview, download, and email draft.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if preview.has_last_good %}
   {% if preview_fingerprint %}
   <input type="hidden" form="create-coi-generate-form" name="preview_fingerprint" value="{{ preview_fingerprint }}">
   {% endif %}
@@ -39,14 +76,9 @@
       loading="lazy"
     ></iframe>
   </div>
-  {% if mode == 'single' %}
-  <div class="coi-generate-actions">
-    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="download" class="primary-button">Download PDF</button>
-  </div>
-  {% endif %}
   <p class="section-empty">Live draft preview — use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank" rel="noopener">open the draft in a new tab</a>.</p>
-  </div>
   {% elif not preview.errors %}
   <p class="coi-preview-awaiting" role="status">Select a holder and insured to view the certificate preview.</p>
   {% endif %}
+  </div>
 </div>
