@@ -164,10 +164,24 @@ class AgentUsage:
     known: bool = True
     # True once the runtime sent a request, even if no response ever completed.
     attempted: bool = False
+    # Both are subsets of input_tokens and already count towards the quota.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
+
+    def estimated_cost_usd(self, rates: dict[str, float]) -> float:
+        """Input includes cache reads and writes. Output includes reasoning."""
+        read = min(self.input_tokens, self.cache_read_tokens)
+        written = min(self.input_tokens - read, self.cache_write_tokens)
+        return (
+            (self.input_tokens - read - written) * rates["input"]
+            + read * rates["cached_input"]
+            + written * rates["cache_write"]
+            + self.output_tokens * rates["output"]
+        )
 
 
 @dataclass(frozen=True)
@@ -201,6 +215,7 @@ class AgentRuntime(Protocol):
         self,
         *,
         instructions: str,
+        dynamic_instructions: str = "",
         history: Sequence[dict[str, Any]],
         message: str,
         tools: Sequence[RuntimeTool],

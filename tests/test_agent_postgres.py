@@ -163,6 +163,52 @@ def _admin_context_and_session(engine):
     return context, created["id"]
 
 
+def test_postgres_luna_rollover_preserves_legacy_turn_and_budget(
+    postgres_database_factory, monkeypatch
+):
+    from core.agent_models import AgentRun
+    from core.application.agent.contracts import AgentUsage
+    from integrations.agent.pydantic_runtime import codec_for
+    from tests.agent_responses import mark_anthropic_history
+
+    url = postgres_database_factory()
+    _alembic(monkeypatch, url, "head")
+    engine = create_engine(url)
+    luna = AgentSettings(enabled=True)
+    try:
+        context, old_id = _admin_context_and_session(engine)
+        with UnitOfWork(engine) as uow:
+            store = AgentStore(uow.session, context, SETTINGS)
+            turn = store.admit(old_id, TurnCommand("old", 1, "a" * 20), codec="c", manifest={})
+            store.finalize(
+                turn.run_id,
+                turn.fence,
+                status="completed",
+                error_code=None,
+                usage=AgentUsage(120, 30, 1),
+                text="Old answer",
+            )
+            mark_anthropic_history(uow.session, uow.session.get(AgentRun, turn.run_id))
+            uow.commit()
+        with UnitOfWork(engine) as uow:
+            store = AgentStore(uow.session, context, luna)
+            codec = codec_for(luna.provider)
+            with pytest.raises(ConflictError) as refused:
+                store.admit(old_id, TurnCommand("next", 2, "b" * 20), codec=codec, manifest={})
+            assert refused.value.error_code == "agent.config_changed"
+            old = uow.session.get(AgentRun, turn.run_id)
+            assert (
+                old.charged_tokens == 150 and old.native_history[1]["provider_name"] == "anthropic"
+            )
+            fresh = store.create(model=luna.model, codec=codec)
+            turn = store.admit(
+                fresh["id"], TurnCommand("new", 1, "c" * 20), codec=codec, manifest={}
+            )
+            assert turn.history == []
+    finally:
+        engine.dispose()
+
+
 def test_admission_behind_a_held_budget_lock_answers_busy(postgres_database_factory, monkeypatch):
     """L8: a waiting admission gives up after the lock timeout instead of queueing."""
 

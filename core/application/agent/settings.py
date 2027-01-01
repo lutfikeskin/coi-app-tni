@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from typing import Literal, get_args
 
 _BOUNDS: dict[str, tuple[str, int, int]] = {
     # field: (environment variable, minimum, maximum)
@@ -26,9 +27,11 @@ _ENABLED_VALUES = {"true": True, "1": True, "false": False, "0": False, "": Fals
 
 # Model provider -> the environment variable holding its API key.
 PROVIDER_KEYS = {
+    "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
 }
+ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
 # Claude counts the same request as about twice the tokens the defaults were
 # sized for (the evaluation set measured 14.4k against 7.2k input tokens per
 # request), so its per-request and daily defaults are scaled by this factor.
@@ -43,8 +46,9 @@ class AgentSettings:
     """Validated limits. The feature is disabled unless explicitly enabled."""
 
     enabled: bool = False
-    provider: str = "gemini"
-    model: str = ""
+    provider: str = "openai"
+    model: str = "gpt-6-luna"
+    reasoning_effort: ReasoningEffort = "low"
     max_requests: int = 8
     max_tool_calls: int = 12
     deadline_seconds: int = 120
@@ -66,15 +70,30 @@ class AgentSettings:
         raw = (source.get("AGENT_ENABLED") or "").strip().lower()
         if raw not in _ENABLED_VALUES:
             raise ValueError("AGENT_ENABLED must be true or false")
-        provider = (source.get("AGENT_PROVIDER") or "gemini").strip().lower()
+        defaults = cls()
+        provider = (source.get("AGENT_PROVIDER") or "").strip().lower() or defaults.provider
         if provider not in PROVIDER_KEYS:
             raise ValueError(f"AGENT_PROVIDER must be one of {', '.join(sorted(PROVIDER_KEYS))}")
+        model = (source.get("AGENT_MODEL") or "").strip()
+        if not model and provider == defaults.provider:
+            model = defaults.model
+        for prefix, owner in (("gpt-", "openai"), ("gemini-", "gemini"), ("claude-", "anthropic")):
+            if model.startswith(prefix) and provider != owner:
+                raise ValueError(
+                    f"AGENT_MODEL starting with {prefix} requires AGENT_PROVIDER={owner}"
+                )
+        effort = (source.get("AGENT_REASONING_EFFORT") or "").strip().lower()
+        effort = effort or defaults.reasoning_effort
+        if effort not in get_args(ReasoningEffort):
+            raise ValueError(
+                f"AGENT_REASONING_EFFORT must be one of {', '.join(get_args(ReasoningEffort))}"
+            )
         values: dict[str, object] = {
             "enabled": _ENABLED_VALUES[raw],
             "provider": provider,
-            "model": (source.get("AGENT_MODEL") or "").strip(),
+            "model": model,
+            "reasoning_effort": effort,
         }
-        defaults = cls()
         scale = TOKEN_SCALE.get(provider, 1)
         for name, (env_name, minimum, maximum) in _BOUNDS.items():
             text = (source.get(env_name) or "").strip()

@@ -23,6 +23,6 @@ loguru
 alembic
 pymupdf
 filelock
-pydantic-ai-slim[anthropic,google]==2.55.0
+pydantic-ai-slim[anthropic,google,openai]==2.55.0
 # Time zone data for US Eastern business time; slim images have no system copy.
 tzdata

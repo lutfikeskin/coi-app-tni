@@ -2,6 +2,7 @@
 
 import pytest
 
+from core.application.agent.settings import AgentSettings
 from core.platform.production import validate_production_environment
 from tests import test_production_config
 
@@ -11,6 +12,11 @@ production_env = test_production_config.production_env
 
 def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env.update({"AGENT_ENABLED": "true", "AGENT_MODEL": ""})
+    with pytest.raises(ValueError, match="OPENAI_API_KEY on the web service"):
+        validate_production_environment(production_env)
+    production_env["OPENAI_API_KEY"] = "configured"
+    validate_production_environment(production_env)
+    production_env["AGENT_PROVIDER"] = "gemini"
     with pytest.raises(ValueError, match="AGENT_MODEL"):
         validate_production_environment(production_env)
     production_env["AGENT_MODEL"] = "gemini-model"
@@ -18,10 +24,6 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
         validate_production_environment(production_env)
     production_env["GEMINI_API_KEY"] = "configured"
     validate_production_environment(production_env)
-    # OpenAI is no longer a provider.
-    production_env.update({"AGENT_PROVIDER": "openai", "AGENT_MODEL": "gpt-6-luna"})
-    with pytest.raises(ValueError, match="AGENT_PROVIDER"):
-        validate_production_environment(production_env)
     production_env.update({"AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "claude-haiku-5-5"})
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
         validate_production_environment(production_env)
@@ -30,7 +32,7 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["AGENT_PROVIDER"] = "mistral"
     with pytest.raises(ValueError, match="AGENT_PROVIDER"):
         validate_production_environment(production_env)
-    production_env["AGENT_PROVIDER"] = "gemini"
+    production_env.update({"AGENT_PROVIDER": "gemini", "AGENT_MODEL": "gemini-model"})
     production_env["AGENT_MAX_REQUESTS"] = "999"
     with pytest.raises(ValueError, match="AGENT_MAX_REQUESTS"):
         validate_production_environment(production_env)
@@ -44,6 +46,25 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["AGENT_USER_DAILY_TOKENS"] = "100000"
     with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS"):
         validate_production_environment(production_env)
+
+
+def test_luna_defaults_and_reasoning_validation():
+    settings = AgentSettings.from_env({})
+    assert not settings.enabled
+    assert (settings.provider, settings.model, settings.api_key_env) == (
+        "openai",
+        "gpt-6-luna",
+        "OPENAI_API_KEY",
+    )
+    assert settings.reasoning_effort == "low"
+    for effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        assert AgentSettings.from_env({"AGENT_REASONING_EFFORT": effort}).reasoning_effort == effort
+    with pytest.raises(ValueError, match="AGENT_REASONING_EFFORT"):
+        AgentSettings.from_env({"AGENT_REASONING_EFFORT": "minimal"})
+    with pytest.raises(ValueError, match="AGENT_PROVIDER=openai"):
+        AgentSettings.from_env({"AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "gpt-6-luna"})
+    with pytest.raises(ValueError, match="AGENT_PROVIDER=anthropic"):
+        AgentSettings.from_env({"AGENT_MODEL": "claude-haiku-5-5"})
 
 
 @pytest.fixture
@@ -81,7 +102,12 @@ def test_a_running_bot_needs_the_assistant_and_its_key(bot_env):
     bot_env["BITRIX_BOT_ENABLED"] = "true"
     with pytest.raises(ValueError, match="AGENT_ENABLED=true"):
         validate_production_environment(bot_env, role="bitrix-bot")
-    bot_env.update({"AGENT_ENABLED": "true", "AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "m"})
+    bot_env["AGENT_ENABLED"] = "true"
+    with pytest.raises(ValueError, match="OPENAI_API_KEY on the bitrix-bot service"):
+        validate_production_environment(bot_env, role="bitrix-bot")
+    bot_env["OPENAI_API_KEY"] = "configured"
+    validate_production_environment(bot_env, role="bitrix-bot")
+    bot_env.update({"AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "m"})
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY on the bitrix-bot service"):
         validate_production_environment(bot_env, role="bitrix-bot")
     bot_env["ANTHROPIC_API_KEY"] = "configured"
@@ -91,7 +117,7 @@ def test_a_running_bot_needs_the_assistant_and_its_key(bot_env):
 def test_budget_reservation_is_enforced_at_startup_even_when_assistant_is_disabled(production_env):
     """M6: startup validation enforces BOTH token budgets against the 4096 reservation even while off."""
     production_env["AGENT_ENABLED"] = "false"
-    # Gemini default reservation: 8 * (24000 + 4096) = 224,768.
+    # OpenAI and Gemini default reservation: 8 * (24000 + 4096) = 224,768.
     with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS.*224768"):
         validate_production_environment({**production_env, "AGENT_DAILY_TOKENS": "224767"})
     with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS.*224768"):

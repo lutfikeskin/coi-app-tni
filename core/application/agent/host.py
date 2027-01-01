@@ -95,11 +95,11 @@ class AgentHost:
         return self._fmcsa[1]
 
     def model_runtime(self, settings: AgentSettings):
-        """A runtime over one shared model client, rebuilt only if provider, model or key change."""
+        """Share a client and its settings across turns with the same configuration."""
 
         from integrations.agent.pydantic_runtime import PydanticAIRuntime, build_model
 
-        key = (settings.provider, settings.model, self.api_key(settings))
+        key = (settings.provider, settings.model, self.api_key(settings), settings.reasoning_effort)
         if self._model is None or self._model[0] != key:
             self._model = (key, *build_model(*key))
         _, model, model_settings = self._model
@@ -116,7 +116,7 @@ class AgentHost:
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService
         from core.application.agent.skills import skill_catalog_text
-        from integrations.agent.pydantic_runtime import CODEC
+        from integrations.agent.pydantic_runtime import codec_for
 
         runtime = self._runtime
         factory = self.runtime_factory or self.model_runtime
@@ -148,7 +148,7 @@ class AgentHost:
             registry=registry,
             executor=ToolExecutor(registry, runtime.unit_of_work, runtime=runtime),
             runtime_factory=factory,
-            codec=CODEC,
+            codec=codec_for(self.settings.provider),
             context=context,
             web_session_id=web_session_id,
             actions=self.actions(),

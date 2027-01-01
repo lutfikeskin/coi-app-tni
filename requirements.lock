@@ -14,6 +14,7 @@ anyio==4.15.1
     #   google-genai
     #   httpx
     #   httpx2
+    #   openai
     #   pydantic-ai-slim
     #   pydantic-graph
     #   starlette
@@ -142,6 +143,7 @@ httpx2==2.13.1
     #   anthropic
     #   genai-prices
     #   google-genai
+    #   openai
     #   pydantic-ai-slim
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
@@ -158,7 +160,9 @@ iniconfig==2.3.0
 jinja2==3.1.6
     # via -r requirements.txt
 jiter==0.17.0
-    # via anthropic
+    # via
+    #   anthropic
+    #   openai
 jmespath==1.1.0
     # via
     #   boto3
@@ -187,6 +191,8 @@ numpy==2.5.3
     # via pandas
 oauthlib==4.0.1
     # via requests-oauthlib
+openai==3.77.0
+    # via pydantic-ai-slim
 openpyxl==3.1.5
     # via -r requirements.txt
 opentelemetry-api==1.46.1
@@ -237,6 +243,7 @@ pydantic==2.13.5
     #   fastapi
     #   genai-prices
     #   google-genai
+    #   openai
     #   pydantic-ai-slim
     #   pydantic-graph
 pydantic-ai-slim==2.55.0
@@ -295,6 +302,8 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
+regex==2027.1.1
+    # via tiktoken
 requests==2.34.2
     # via
     #   -r requirements.txt
@@ -303,6 +312,7 @@ requests==2.34.2
     #   google-genai
     #   pytest-base-url
     #   requests-oauthlib
+    #   tiktoken
 requests-oauthlib==2.0.0
     # via google-auth-oauthlib
 rpds-py==2026.9.1
@@ -319,6 +329,7 @@ sniffio==1.3.1
     # via
     #   anthropic
     #   google-genai
+    #   openai
 sqlalchemy==2.0.52
     # via
     #   -r requirements.txt
@@ -329,6 +340,8 @@ tenacity==9.1.4
     # via google-genai
 text-unidecode==1.3
     # via python-slugify
+tiktoken==0.14.0
+    # via pydantic-ai-slim
 truststore==0.10.4 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
@@ -341,6 +354,7 @@ typing-extensions==4.16.0
     #   fastapi
     #   google-genai
     #   httpx2
+    #   openai
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core

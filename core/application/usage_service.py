@@ -29,6 +29,13 @@ class UsageLogEntry:
 
 class UsageService:
     PRICING: ClassVar[dict[str, dict[str, float]]] = {
+        # Responses, standard tier. The assistant's per-request cap is below 272k.
+        "gpt-6-luna": {
+            "input": 0.10 / 1_000_000,
+            "cached_input": 0.01 / 1_000_000,
+            "cache_write": 0.125 / 1_000_000,
+            "output": 0.50 / 1_000_000,
+        },
         "gemini-decision-2": {
             "input": 0.10 / 1_000_000,
             "output": 0.0,

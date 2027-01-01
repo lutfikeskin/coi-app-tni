@@ -4,8 +4,8 @@ Usage (from the repository root, while the web server uses the same database):
     python scripts/run_bitrix_bot.py --env-file .env
 
 Needs BITRIX_BOT_ENABLED=true, BITRIX_BOT_WEBHOOK_URL, BITRIX_BOT_TOKEN and
-BITRIX_BOT_ID, plus the assistant's own settings (AGENT_ENABLED, AGENT_MODEL
-and the provider key). Answers come from the database this process opens, the
+BITRIX_BOT_ID, plus AGENT_ENABLED=true and OPENAI_API_KEY for the default
+gpt-6-luna model. Answers come from the database this process opens, the
 same one the web server uses with the same env file. Stop with Ctrl+C.
 
 Do not run it while another copy (for example production) serves the same

@@ -156,6 +156,7 @@ RUN_FAILURES = {
     "agent.deadline": "That took too long, so I stopped. Try a narrower question.",
     **dict.fromkeys(("agent.provider_unavailable", "agent.provider_timeout"), _PROV_DOWN),
     "agent.provider_busy": "The AI service is busy. Try again in a minute.",
+    "agent.provider_unconfigured": "The AI service needs configuration. Contact an administrator.",
     "agent.provider_refusal": "The AI service declined to answer that. Try rephrasing the question.",
     **dict.fromkeys(
         ("agent.model_no_answer", "agent.invalid_tool_calls", "agent.empty_answer"), _NO_ANS
@@ -673,8 +674,6 @@ class Dispatcher:
         return Outcome("answered", None, run_id)
 
     async def _turn(self, item: inbox.InboxItem, linked: LinkedUser, text: str) -> Outcome:
-        from integrations.agent.pydantic_runtime import CODEC
-
         started = await self._agent(item, linked, allow_summary=item.is_private)
         if isinstance(started, Outcome):
             return started
@@ -702,7 +701,7 @@ class Dispatcher:
 
                 def load_conv(s: AgentStore, *, is_fresh: bool = fresh):
                     return self._conversation(
-                        s, linked.link_id, item.dialog_id, fresh=is_fresh, codec=CODEC
+                        s, linked.link_id, item.dialog_id, fresh=is_fresh, codec=service.codec
                     )
 
                 sid, ver = await service.work(load_conv, commit=True)

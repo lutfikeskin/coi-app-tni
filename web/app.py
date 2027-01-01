@@ -81,6 +81,9 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
             "WEB_S3_ENDPOINT_URL": settings.s3_endpoint_url,
             "WEB_S3_ACCESS_KEY": settings.s3_access_key,
             "WEB_S3_SECRET_KEY": settings.s3_secret_key,
+            "OPENAI_API_KEY": settings.openai_api_key,
+            "ANTHROPIC_API_KEY": settings.anthropic_api_key,
+            "GEMINI_API_KEY": settings.gemini_api_key,
         }
     )
     validate_production_environment(startup_env, role="web")
@@ -90,6 +93,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
         RuntimeSettings.from_env(),
         gemini_api_key=settings.gemini_api_key,
         anthropic_api_key=settings.anthropic_api_key,
+        openai_api_key=settings.openai_api_key,
     )
     runtime = AppRuntime(
         settings=runtime_settings,
