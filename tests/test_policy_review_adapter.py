@@ -19,12 +19,22 @@ def test_coverage_edits_clear_amount_and_reject_old_flat_inputs():
     from core.application.errors import ApplicationValidationError
     from core.application.extraction_review import resolve_review_edits
 
-    source = {"policy": {"liability_limit": "$1,000,000"},
-              "coverages": [{"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}}]}
+    source = {
+        "policy": {"liability_limit": "$1,000,000"},
+        "coverages": [
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}}
+        ],
+    }
     with pytest.raises(ApplicationValidationError):
         resolve_review_edits(source, {"liability_limit": "$2,000,000"})
-    cleared = resolve_review_edits(source, collections=ReviewCollectionOverrides(
-        coverages=[{"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": None}}]))
+    cleared = resolve_review_edits(
+        source,
+        collections=ReviewCollectionOverrides(
+            coverages=[
+                {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": None}}
+            ]
+        ),
+    )
     assert len(cleared["coverages"]) == 1
     assert cleared["coverages"][0]["limits"]["combined_single_limit"] is None
     assert source["coverages"][0]["limits"]["combined_single_limit"] == 1000000
@@ -35,9 +45,15 @@ def test_coverage_edits_clear_amount_and_reject_old_flat_inputs():
 
 def test_flat_legacy_cargo_labels_keep_suffix_magnitude():
     from core.application.policy_factory import prepare_extraction_candidate
-    candidate = prepare_extraction_candidate({"policy": {
-        "cargo_limit": "$100K Cargo w/", "cargo_deductible": "$1K Deductible",
-    }})
+
+    candidate = prepare_extraction_candidate(
+        {
+            "policy": {
+                "cargo_limit": "$100K Cargo w/",
+                "cargo_deductible": "$1K Deductible",
+            }
+        }
+    )
     assert candidate["coverages"][0]["per_occurrence"] == 100000
     assert candidate["coverages"][0]["deductible"] == 1000
 
@@ -46,6 +62,7 @@ def test_flat_source_adaptation_and_structured_correction_of_invalid_source():
     from core.application.dto.extraction_review import ReviewCollectionOverrides
     from core.application.errors import ApplicationValidationError
     from core.application.extraction_review import resolve_review_edits
+
     source = {"policy": {"cargo_limit": "$100,000", "cargo_deductible": "$1,000"}}
     adapted = resolve_review_edits(source)
     assert adapted["coverages"][0]["deductible"] == 1000
@@ -53,8 +70,18 @@ def test_flat_source_adaptation_and_structured_correction_of_invalid_source():
     source["policy"]["cargo_limit"] = "$100,000 - $200,000"
     with pytest.raises(ApplicationValidationError):
         resolve_review_edits(source)
-    corrected = resolve_review_edits(source, collections=ReviewCollectionOverrides(coverages=[{
-        "coverage_code": "CARGO_LEGAL_LIAB", "deductible": 0, "limits": {"per_occurrence": 200000}}]))
+    corrected = resolve_review_edits(
+        source,
+        collections=ReviewCollectionOverrides(
+            coverages=[
+                {
+                    "coverage_code": "CARGO_LEGAL_LIAB",
+                    "deductible": 0,
+                    "limits": {"per_occurrence": 200000},
+                }
+            ]
+        ),
+    )
     assert corrected["coverages"][0]["deductible"] == 0
     assert corrected["coverages"][0]["limits"]["per_occurrence"] == 200000
     assert source["policy"]["cargo_limit"] == "$100,000 - $200,000"
@@ -131,7 +158,9 @@ def _raw_payload() -> dict:
         "vehicles": [{"year": 1999, "make": "Raw", "model": "Raw", "vin": "SIDEOCARVIN0000"}],
         "drivers": [{"full_name": "Raw Driver", "license_number": "R123"}],
         "coverages": [{"coverage_code": "RAW", "family": "physical_damage", "type": "Raw"}],
-        "additional_interests": [{"name": "Raw Bank", "address": "Raw", "interest_type": "Loss Payee"}],
+        "additional_interests": [
+            {"name": "Raw Bank", "address": "Raw", "interest_type": "Loss Payee"}
+        ],
         "product_extensions": {"commercial_auto.fleet_rating": "B", "raw.ext": "raw"},
         "audits": {"premium": {"flag": "ok"}},
         "extraction_audit": {"coverage_text_candidates": ["raw"]},
@@ -190,9 +219,7 @@ def test_reviewed_sidecar_is_allowlisted(mock_db_session):
 def test_apply_canonical_projection_keeps_canonical_scalar_facts(mock_db_session):
     persistence = PolicyPersistenceService(mock_db_session)
     sidecar = persistence._operational_sidecar(_raw_payload())
-    payload = persistence._apply_canonical_projection_to_sidecar(
-        _canonical_projection(), sidecar
-    )
+    payload = persistence._apply_canonical_projection_to_sidecar(_canonical_projection(), sidecar)
 
     # The raw policy_number formatting exception is the only scalar fact a
     # sidecar may carry; the rest come from the canonical projection.
@@ -344,8 +371,9 @@ def test_reviewed_save_preserves_extraction_provenance(mock_db_session):
 
 def test_vehicle_diff_describes_changed_attribute_only():
     from web.presenters.history_display import review_collection_changes
-    old = [("TESTVIN123456", "2023", "ford", "transit", "9001", "cargo van", "", "")]
-    new = [("TESTVIN123456", "2023", "ford", "transit", "", "cargo van", "", "")]
+
+    old = [("1HGCM82633A123456", "2023", "ford", "transit", "9001", "cargo van", "", "")]
+    new = [("1HGCM82633A123456", "2023", "ford", "transit", "", "cargo van", "", "")]
     [(label, before, after)] = review_collection_changes("vehicles", old, new)
     assert "123456" in label
     assert before == "Weight (lb): 9001"
@@ -354,8 +382,9 @@ def test_vehicle_diff_describes_changed_attribute_only():
 
 def test_vehicle_diff_pairs_remaining_vins_when_one_vehicle_is_replaced():
     from web.presenters.history_display import review_collection_changes
-    old = [("MATCH", "2023", "ford", "transit", "9001"), ("REMOVED", "2022")]
-    new = [("MATCH", "2023", "ford", "transit", ""), ("ADDED", "2024")]
+
+    old = [("1HGCM82633A004352", "2023", "ford", "transit", "9001"), ("REMOVED", "2022")]
+    new = [("1HGCM82633A004352", "2023", "ford", "transit", ""), ("ADDED", "2024")]
     rows = list(review_collection_changes("vehicles", old, new))
     assert len(rows) == 3
     assert rows[0][1:] == ("Weight (lb): 9001", "Weight (lb): Will be cleared")
@@ -365,6 +394,7 @@ def test_vehicle_diff_pairs_remaining_vins_when_one_vehicle_is_replaced():
 
 def test_coverage_diff_separates_removed_rows_and_preserves_zero_deductible():
     from web.presenters.history_display import review_collection_changes
+
     old = [("COMP", "physical_damage", "Comprehensive", "VIN123456", "", "", "", "", "", "0", "")]
     [(label, before, after)] = review_collection_changes("coverages", old, [])
     assert "123456" in label
@@ -375,8 +405,9 @@ def test_coverage_diff_separates_removed_rows_and_preserves_zero_deductible():
 
 @pytest.mark.parametrize("updating", [True, False])
 def test_missing_history_blocks_updates_but_not_related_policy_creation(updating):
-    from core.application.policy_review import PolicyReviewPreview
     from core.application.extraction_review import build_extraction_review_read
+    from core.application.policy_review import PolicyReviewPreview
+
     preview = PolicyReviewPreview(
         duplicate_info={"status": "exact_policy_match" if updating else "possible_related_policy"},
         diff_preview={"save_blocker": "History must be initialized."},
@@ -384,8 +415,11 @@ def test_missing_history_blocks_updates_but_not_related_policy_creation(updating
         duplicate_action="update_existing" if updating else "create_new",
     )
     read = build_extraction_review_read(
-        job_uuid="history-check", display_filename="test.pdf", extraction_run_id=None,
-        data={"policy": {"policy_number": "TEST-1"}}, preview=preview,
+        job_uuid="history-check",
+        display_filename="test.pdf",
+        extraction_run_id=None,
+        data={"policy": {"policy_number": "TEST-1"}},
+        preview=preview,
     )
     assert read.can_save is not updating
     assert bool(read.unavailable_reason) is updating

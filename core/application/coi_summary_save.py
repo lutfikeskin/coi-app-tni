@@ -143,6 +143,7 @@ def flatten_reviewed_coi_summary(payload: dict[str, Any]) -> dict[str, Any]:
         )
     flattened = dict(payload)
     flattened.pop("coi_summary", None)
+    flattened["_from_coi_summary"] = True
     classification = flattened.get("classification")
     document_type = None
     if isinstance(classification, dict):
@@ -370,6 +371,7 @@ def prepare_single_policy_extraction(payload: dict) -> dict:
     key, rows = next(iter(groups.items()))
     selected = build_coi_summary_extraction_payload(key, rows, summary, payload)
     selected.pop("coi_summary", None)
+    selected["_from_coi_summary"] = True
     selected["policy_data_source"] = (selected.get("classification") or {}).get(
         "document_type"
     ) or "certificate_of_insurance"

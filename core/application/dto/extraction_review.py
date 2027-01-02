@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Literal
+
+from core.collection_compare import UpdateImpact
 
 
 @dataclass(frozen=True)
@@ -53,7 +56,7 @@ class ExtractionReviewDiffRow:
     database_value: str
     extracted_value: str
     edited_value: str
-    change_kind: str  # unchanged | changed | added | removed
+    change_kind: str  # unchanged | changed | added | removed | reduced
 
 
 @dataclass(frozen=True)
@@ -171,6 +174,11 @@ class ExtractionReviewRead:
     has_draft: bool = False
     review_state_token: str = ""
     reviewed_diff_token: str = ""
+    impact: UpdateImpact = field(default_factory=UpdateImpact)
+    update_mode: Literal["merge", "replace_schedules"] | None = None
+    update_lock_reason: str = ""
+    update_notices: tuple[str, ...] = ()
+    edited_fields: tuple[str, ...] = ()
     has_source_document: bool = False
     document_href: str | None = None
     is_endorsement: bool = False
@@ -181,6 +189,7 @@ class ExtractionReviewRead:
     confidence_filter: str = ""
     customer_match: ExtractionReviewCustomerMatch | None = None
     diff_rows: tuple[ExtractionReviewDiffRow, ...] = ()
+    diff_count: int = 0
     related_policies: tuple[ExtractionReviewRelatedPolicy, ...] = ()
     selected_duplicate_action: str = ""
     legacy_limit_edits: dict[str, str] = field(default_factory=dict)

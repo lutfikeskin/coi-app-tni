@@ -120,6 +120,23 @@
 
         {% if review.can_save and review.has_existing_policy %}
         <div class="review-match-decision">
+          {% if review.update_mode %}
+          <fieldset class="review-update-mode">
+            <legend class="review-match-decision-label">Schedule updates</legend>
+            <div class="review-mode-pills">
+              <label>
+                <input type="radio" name="update_mode" form="process-policies-review-form" value="merge" {% if review.update_mode == 'merge' %}checked{% endif %}>
+                <span>Merge (keep omitted)</span>
+              </label>
+              <label {% if review.update_lock_reason %}title="{{ review.update_lock_reason }}"{% endif %}>
+                <input type="radio" name="update_mode" form="process-policies-review-form" value="replace_schedules" {% if review.update_mode == 'replace_schedules' %}checked{% endif %} {% if review.update_lock_reason %}disabled aria-describedby="update-mode-lock"{% endif %}>
+                <span>Full declarations sync (remove omitted)</span>
+              </label>
+            </div>
+            {% if review.update_lock_reason %}<p id="update-mode-lock">{{ review.update_lock_reason }}</p>{% endif %}
+            {% for notice in review.update_notices %}<p>{{ notice }}</p>{% endfor %}
+          </fieldset>
+          {% endif %}
           <p class="review-match-decision-label">Save as</p>
           <div class="review-save-options">
             <label class="review-save-option">
@@ -177,6 +194,7 @@
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
         <input type="hidden" name="save_mode" value="review">
+        {% if review.has_existing_policy %}<input type="hidden" name="edited_fields" value="{{ review.edited_fields | join(',') }}">{% endif %}
         <input type="hidden" name="expected_state_token" value="{{ review.review_state_token }}">
 
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
@@ -282,14 +300,14 @@
         {% endif %}
 
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
-        {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
+        {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor, explicit=not review.has_existing_policy or 'coverages' in review.edited_fields) }}{% endif %}
 
         {% if review.gl_details %}
         <section id="review-gl-details" class="review-data-section" aria-labelledby="review-gl-details-heading" data-gl-details-editor>
           <div class="section-heading">
             <h3 id="review-gl-details-heading">General Liability Details</h3>
           </div>
-          <input type="hidden" name="gl_details_present" value="1">
+          <input type="hidden" name="gl_details_present" value="{{ 0 if review.has_existing_policy and 'gl_details' not in review.edited_fields else 1 }}">
           <div class="review-field-list">
             <div class="review-field{% if review.gl_details.errors.get('coverage_trigger') %} has-error{% endif %}">
               <div class="review-field-head">
@@ -402,25 +420,30 @@
               </label>
             </div>
           </div>
-          {% if review.gl_details.classifications %}
-          <div class="review-gl-classifications">
+          <div class="review-gl-classifications" data-classifications>
             <h4>Classifications</h4>
-            <table class="data-table">
-              <thead><tr><th scope="col">Class code</th><th scope="col">Description</th><th scope="col">Basis</th><th scope="col">Exposure</th><th scope="col">Loc</th></tr></thead>
-              <tbody>
-                {% for item in review.gl_details.classifications %}
-                <tr>
-                  <td>{{ item.class_code or '—' }}</td>
-                  <td>{{ item.description or '—' }}</td>
-                  <td>{{ item.premium_basis or '—' }}</td>
-                  <td>{{ item.exposure or '—' }}</td>
-                  <td>{{ item.location_number or '—' }}</td>
-                </tr>
+            <input type="hidden" name="gl_classes_present" value="{{ 1 if 'gl_classes' in review.edited_fields else 0 }}">
+            {% macro classification_row(item, index) -%}
+            <div class="review-collection-row" data-classification-row>
+              <div class="review-collection-row-head">
+                <h4 class="review-collection-row-title">Classification {{ index + 1 if item else '' }}</h4>
+                <button type="button" class="quiet-button" data-remove-classification>Remove<span class="visually-hidden"> classification {{ index + 1 }}</span></button>
+              </div>
+              <div class="review-field-list">
+                {% for key, label in [('class_code', 'Class code'), ('description', 'Description'), ('premium_basis', 'Basis'), ('exposure', 'Exposure'), ('location_number', 'Location')] %}
+                <label class="review-field"><span class="review-field-label">{{ label }}</span>
+                  <input class="review-field-input" maxlength="500" {% if item %}name="gl_classes.{{ index }}.{{ key }}" value="{{ item[key] }}"{% else %}data-field="{{ key }}"{% endif %}>
+                </label>
                 {% endfor %}
-              </tbody>
-            </table>
+              </div>
+            </div>
+            {%- endmacro %}
+            <div data-classification-rows>
+              {% for item in review.gl_details.classifications %}{{ classification_row(item, loop.index0) }}{% endfor %}
+            </div>
+            <template data-classification-template>{{ classification_row(none, 0) }}</template>
+            <button type="button" class="secondary-button collection-add-button" data-add-classification>Add classification</button>
           </div>
-          {% endif %}
         </section>
         {% endif %}
 
@@ -429,11 +452,11 @@
             {% if review.vehicle_editor.rows %}
             <details class="review-collapsible-schedule">
               <summary>Vehicles ({{ review.vehicle_editor.rows | length }})</summary>
-              {{ review_vehicle_editor(review.vehicle_editor) }}
+              {{ review_vehicle_editor(review.vehicle_editor, explicit=not review.has_existing_policy or 'vehicles' in review.edited_fields) }}
             </details>
             {% endif %}
           {% else %}
-            {{ review_vehicle_editor(review.vehicle_editor) }}
+            {{ review_vehicle_editor(review.vehicle_editor, explicit=not review.has_existing_policy or 'vehicles' in review.edited_fields) }}
           {% endif %}
         {% endif %}
         {% if review.driver_editor %}
@@ -441,18 +464,15 @@
             {% if review.driver_editor.rows %}
             <details class="review-collapsible-schedule">
               <summary>Drivers ({{ review.driver_editor.rows | length }})</summary>
-              {{ review_driver_editor(review.driver_editor) }}
+              {{ review_driver_editor(review.driver_editor, explicit=not review.has_existing_policy or 'drivers' in review.edited_fields) }}
             </details>
             {% endif %}
           {% else %}
-            {{ review_driver_editor(review.driver_editor) }}
+            {{ review_driver_editor(review.driver_editor, explicit=not review.has_existing_policy or 'drivers' in review.edited_fields) }}
           {% endif %}
         {% endif %}
-        {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
-        {% if review.has_existing_policy %}
-        <p class="form-notice">Existing additional interests are preserved when replacing this policy.</p>
-        {% set table = review.interest_table %}{% include "fragments/process_policies_review_table.html" %}
-        {% endif %}
+        {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor, explicit=not review.has_existing_policy or 'interests' in review.edited_fields) }}{% endif %}
+
         {% endif %}
 
         <section class="review-action-bar" aria-label="Review actions">
@@ -465,7 +485,7 @@
             {% elif review.legacy_limit_edits %}
             <button type="submit" class="primary-button" name="replace_legacy_limit_edits" value="1"
               formaction="{{ review.draft_action }}">Save revised draft</button>
-            {% else %}<button type="submit" class="primary-button">Save to the Database</button>{% endif %}
+            {% else %}<button type="submit" class="primary-button" data-review-save>{{ review.save_label }}</button>{% endif %}
             <a class="secondary-button" href="/policies/process">Back to queue</a>
             <button type="button" class="quiet-button" {% if not review.has_draft or not review.review_state_token %}hidden{% endif %} data-review-draft-discard data-review-draft-discard-action="{{ review.draft_discard_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false">Discard draft</button>
           </div>

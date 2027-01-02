@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from pathlib import Path
 from urllib.parse import parse_qsl
 
 import pytest
@@ -798,7 +800,7 @@ def existing_policy_review(e2e_env, base_url, request):
             "vehicle_type": "Pickup",
         }
     ]
-    if getattr(request, "param", None) == "gl":
+    if getattr(request, "param", None) in {"gl", "gl_classes"}:
         payload["classification"]["policy_type"] = "general_liability"
         payload["vehicles"] = []
         payload["coverages"] = [
@@ -815,10 +817,36 @@ def existing_policy_review(e2e_env, base_url, request):
             }
         }
     else:
-        payload["drivers"] = [{"name": "Demo Driver"}]
+        payload["drivers"] = [{"full_name": "Demo Driver"}]
+    scenario = getattr(request, "param", None)
+    if scenario == "gl_classes":
+        payload["product_data"]["general_liability"]["classifications"] = [
+            {"class_code": "91580", "description": "Supervisors", "exposure": "2000"},
+        ]
+    if scenario in {"destructive", "toggle"}:
+        from tests.test_review_gate_adversarial import _pass_commercial_auto_payload
+
+        original_vehicles = payload["vehicles"]
+        payload = _pass_commercial_auto_payload(policy_number=number)
+        payload["vehicles"] = original_vehicles
+        if scenario == "toggle":
+            payload["vehicles"].extend(
+                [
+                    {"vin": "1M8GDM9AXKP042788", "year": 2023, "make": "Demo", "model": "Truck"},
+                    {"vin": "1G1JC5240R7252367", "year": 2024, "make": "Demo", "model": "Pickup"},
+                ]
+            )
+        else:
+            payload["drivers"] = [{"full_name": "Driver One"}, {"full_name": "Driver Two"}]
     payload["policy"]["premium"] = "7200"
     with Session(engine) as session:
         assert PolicyReviewService(session).save_reviewed(payload).success
+    if scenario == "toggle":
+        payload["vehicles"] = payload["vehicles"][:1]
+    if scenario == "destructive":
+        payload["drivers"].pop()
+    if scenario == "gl_classes":
+        payload["product_data"]["general_liability"].pop("classifications")
     payload["policy"]["premium"] = "8450"
     payload["policy"]["naic_number"] = "24260"
     assert "naic" not in payload["policy"]
@@ -837,12 +865,10 @@ def test_existing_update_accepts_unchanged_naic_on_first_save(admin_page, existi
     page = admin_page
     page.goto(f"{path}/review")
     expect(page.locator('input[name="naic_number"]')).to_have_value("24260")
-    token = page.locator('input[name="reviewed_diff_token"]').input_value()
-    assert token
-    page.locator("#confirm-existing-update").check()
+    expect(page.locator("#confirm-existing-update")).to_have_count(0)
     with page.expect_response(f"{path}/save") as saved:
         page.get_by_role("button", name="Save to the Database").click()
-    assert dict(parse_qsl(saved.value.request.post_data))["reviewed_diff_token"] == token
+    assert "confirm_existing_update" not in saved.value.request.post_data
     assert saved.value.status == 303
     with Session(engine) as session:
         policy = session.query(Policy).filter_by(policy_number=number).one()
@@ -854,6 +880,7 @@ def test_existing_update_accepts_unchanged_naic_on_first_save(admin_page, existi
             assert policy.drivers[0].full_name == "Demo Driver"
 
 
+@pytest.mark.parametrize("existing_policy_review", ["destructive"], indirect=True)
 def test_existing_update_requires_fresh_differences(admin_page, existing_policy_review):
     from sqlalchemy.orm import Session
 
@@ -864,7 +891,7 @@ def test_existing_update_requires_fresh_differences(admin_page, existing_policy_
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(f"{path}/review")
     confirm = page.locator("#confirm-existing-update")
-    save = page.get_by_role("button", name="Save to the Database")
+    save = page.locator("[data-review-save]")
     save.click()
     expect(page.locator(".update-confirmation")).to_have_class(re.compile("is-invalid"))
     assert page.locator("#main-content").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -892,7 +919,7 @@ def test_existing_update_requires_fresh_differences(admin_page, existing_policy_
         expect(token).to_have_value("")
     assert deleted.value.status == 200
     page.get_by_role("button", name="View differences").click()
-    expect(modal).to_contain_text("1 removed")
+    expect(modal).to_contain_text("2 removed")
     expect(modal).to_contain_text("9325")
     modal.get_by_role("button", name="Close differences").click()
     confirm.check()
@@ -903,3 +930,111 @@ def test_existing_update_requires_fresh_differences(admin_page, existing_policy_
         policy = session.query(Policy).filter_by(policy_number=number).one()
         assert policy.premium == "9325"
         assert not policy.vehicles
+
+
+@pytest.mark.parametrize("existing_policy_review", ["toggle"], indirect=True)
+def test_update_mode_refreshes_schedules_differences_and_confirmation(
+    admin_page, existing_policy_review, tmp_path
+):
+    from sqlalchemy.orm import Session
+
+    from core.database import Policy
+
+    engine, number, path = existing_policy_review
+    proof = Path(os.environ.get("POLICY_MERGE_PROOF_DIR", tmp_path))
+    proof.mkdir(parents=True, exist_ok=True)
+    page = admin_page
+    errors = attach_console_collector(page)
+    page.set_viewport_size({"width": 1512, "height": 1040})
+    page.goto(f"{path}/review")
+    full = page.get_by_role("radio", name="Full declarations sync (remove omitted)")
+    merge = page.get_by_role("radio", name="Merge (keep omitted)")
+    vehicles = page.locator("[data-vehicle-row]")
+    confirm = page.locator("#confirm-existing-update")
+    save = page.locator("[data-review-save]")
+    dialog = page.get_by_role("dialog", name="Differences")
+    differences = page.get_by_role("button", name="View differences")
+    token = page.locator('[name="reviewed_diff_token"]')
+    expect(full).to_be_checked()
+    expect(save).to_have_text("Update policy & remove 2 vehicles")
+    expect(vehicles).to_have_count(1)
+    initial = token.input_value()
+    assert initial
+    confirm.check()
+    with page.expect_response(f"{path}/review/draft?refresh_mode=1") as switched:
+        merge.check()
+    assert switched.value.status == 200
+    expect(vehicles).to_have_count(3)
+    expect(confirm).to_have_count(0)
+    expect(save).to_have_text("Save to the Database")
+    expect(page.locator(".review-diff-popover-body")).not_to_contain_text("Will be removed")
+    page.reload()
+    expect(merge).to_be_checked()
+    expect(vehicles).to_have_count(3)
+    expect(page.get_by_text("Saved draft loaded")).to_be_visible()
+    merge.scroll_into_view_if_needed()
+    page.screenshot(path=proof / "01-merge.png", caret="initial")
+    differences.click()
+    expect(dialog).to_contain_text("No schedule removals or limit reductions")
+    dialog.get_by_role("button", name="Close differences").click()
+    with page.expect_response(f"{path}/review/draft?refresh_mode=1") as switched:
+        full.check()
+    assert switched.value.status == 200
+    expect(vehicles).to_have_count(1)
+    expect(confirm).not_to_be_checked()
+    expect(token).to_have_value(initial)
+    expect(save).to_have_text("Update policy & remove 2 vehicles")
+    expect(page.locator(".review-diff-popover-body")).to_contain_text("2 removed")
+    expect(page.locator("#main-content")).to_be_visible()
+    assert page.locator("#main-content").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.screenshot(path=proof / "02-full-sync.png", caret="initial")
+    differences.click()
+    expect(dialog.locator("article").first).to_contain_text("Will be removed")
+    expect(dialog.locator(".review-diff-item-removed")).to_have_count(2)
+    page.screenshot(path=proof / "03-differences.png", caret="initial")
+    dialog.get_by_role("button", name="Close differences").click()
+    confirm.check()
+    with page.expect_response(f"{path}/save") as saved:
+        save.click()
+    assert saved.value.status == 303
+    with Session(engine) as session:
+        policy = session.query(Policy).filter_by(policy_number=number).one()
+        assert [vehicle.vin for vehicle in policy.vehicles] == ["1HGCM82633A004352"]
+    assert_no_console_errors(errors)
+
+
+@pytest.mark.parametrize("existing_policy_review", ["gl_classes"], indirect=True)
+def test_review_gl_classification_explicit_removal(admin_page, existing_policy_review):
+    from sqlalchemy.orm import Session
+
+    from core.database import Policy
+
+    engine, number, path = existing_policy_review
+    page = admin_page
+    page.goto(f"{path}/review")
+    expect(page.locator('[name="gl_classes.0.class_code"]')).to_have_value("91580")
+    expect(page.locator("#confirm-existing-update")).to_have_count(0)
+    with page.expect_response(f"{path}/review/draft") as draft:
+        page.locator("[data-remove-classification]").click()
+    assert draft.value.status == 200
+    page.reload()
+    expect(page.locator("[data-classification-row]")).to_have_count(0)
+    expect(page.locator("[data-review-save]")).to_have_text(
+        "Update policy & remove 1 GL classification"
+    )
+    page.get_by_role("button", name="View differences").click()
+    dialog = page.get_by_role("dialog", name="Differences")
+    expect(dialog.locator("article").first).to_contain_text("GL classification")
+    dialog.get_by_role("button", name="Close differences").click()
+    page.locator("#confirm-existing-update").check()
+    with page.expect_response(f"{path}/save") as saved:
+        page.locator("[data-review-save]").click()
+    assert saved.value.status == 303
+    with Session(engine) as session:
+        policy = session.query(Policy).filter_by(policy_number=number).one()
+        assert (
+            json.loads(policy.extraction_extras)["product_extensions"][
+                "general_liability.classifications"
+            ]
+            == []
+        )

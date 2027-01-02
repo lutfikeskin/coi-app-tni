@@ -73,7 +73,7 @@ from core.canonical_policy import (
     snapshot_from_policy_projection,
     snapshot_to_policy_projection,
 )
-from core.collection_compare import additional_interest_compare_sig
+from core.collection_compare import additional_interest_compare_sig, stored_product_extensions
 from core.customer_resolver import CustomerResolver
 from core.database import (
     AccountAssignmentDecision,
@@ -1586,7 +1586,7 @@ class PolicyPersistenceService:
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
         """Build a full canonical replacement payload from the current projection."""
-        product_extensions = self._product_extensions_from_policy(policy)
+        product_extensions = stored_product_extensions(policy.extraction_extras)
         snapshot = snapshot_from_policy_projection(
             policy,
             int(term.tenant_id),
@@ -1619,19 +1619,6 @@ class PolicyPersistenceService:
                 else:
                     payload[key] = value
         return payload
-
-    def _product_extensions_from_policy(self, policy: Policy) -> dict[str, Any]:
-        extras_text = getattr(policy, "extraction_extras", None)
-        if not extras_text:
-            return {}
-        try:
-            parsed = json.loads(str(extras_text))
-        except (json.JSONDecodeError, TypeError):
-            return {}
-        if not isinstance(parsed, Mapping):
-            return {}
-        product_extensions = parsed.get("product_extensions", {})
-        return dict(product_extensions) if product_extensions else {}
 
     def _store_product_extensions(self, policy: Policy, value: Any) -> None:
         """Persist the canonical extension namespace without replacing extras."""
@@ -1751,7 +1738,9 @@ class PolicyPersistenceService:
             }
             for a in policy.additional_interests
         ]
-        extraction_result["product_extensions"] = self._product_extensions_from_policy(policy)
+        extraction_result["product_extensions"] = stored_product_extensions(
+            policy.extraction_extras
+        )
         return extraction_result
 
     def _result_tuple_from_canonical(

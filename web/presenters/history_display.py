@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from core import business_time
+from core.collection_compare import row_deltas
 from policyextract._util.vehicle import parse_gvw_pounds, parse_vehicle_year
 from policyextract.ontology.display import format_coverage_limit, format_deductible
 from policyextract.ontology.registry import COVERAGE_REGISTRY
@@ -205,74 +206,69 @@ def format_review_diff_pair(
 
 
 def review_collection_changes(field: str, old_value: object, new_value: object):
-    """Pair unique vehicle/coverage identities; keep ambiguous rows as additions/removals."""
-    old_rows = list(old_value or [])
-    remaining = list(new_value or [])
+    for old, new in row_deltas(field, old_value or [], new_value or []):
+        yield review_collection_pair(field, old, new)
 
-    def identity(row):
-        values = _pad_sig(row, 11)
-        return (values[0], values[3]) if field == "coverages" else values[0]
 
-    old_counts = Counter(identity(row) for row in old_rows)
-    new_counts = Counter(identity(row) for row in remaining)
-    pairs = []
-    for old in old_rows:
-        if old in remaining:
-            remaining.remove(old)
-            continue
-        key = identity(old)
-        new = next((row for row in remaining if identity(row) == key), None)
-        if (
-            not key
-            or (field == "coverages" and not key[0])
-            or old_counts[key] != 1
-            or new_counts[key] != 1
-        ):
-            new = None
-        if new is not None:
-            remaining.remove(new)
-        pairs.append((old, new))
-    pairs.extend((None, row) for row in remaining)
-    for old, new in pairs:
-        row = new if new is not None else old
-        if field == "vehicles":
-            vin, year, make, model, *_ = _pad_sig(row, 8)
-            label = f"{' '.join(part for part in (year, make, model) if part).title()} — VIN {vin.upper() or 'missing'}"
-            labels = (
-                "VIN",
-                "Year",
-                "Make",
-                "Model",
-                "Weight (lb)",
-                "Vehicle type",
-                "Chassis",
-                "Body",
-            )
-            before, after = [], []
-            for name, a, b in zip(labels, _pad_sig(old or [], 8), _pad_sig(new or [], 8)):
-                if a != b:
-                    before.append(f"{name}: {a or 'Not recorded'}")
-                    after.append(f"{name}: {b or 'Will be cleared'}")
-            yield (
-                label,
-                "\n".join(before) if old is not None else "—",
-                "\n".join(after) if new is not None else "—",
-            )
-        else:
-            code, _, _, vin, *_ = _pad_sig(row, 11)
-            label = (COVERAGE_REGISTRY.get(code) or {}).get("display_name") or code
-            label += f" — Vehicle …{vin[-6:].upper()}" if vin else " — Policy-wide"
-            before = (
-                (_format_collection_item(field, old).partition("\n")[2] or "No amount recorded")
-                if old is not None
-                else "—"
-            )
-            after = (
-                (_format_collection_item(field, new).partition("\n")[2] or "No amount recorded")
-                if new is not None
-                else "—"
-            )
-            yield label, before, after
+def review_collection_pair(field, old, new):
+    row = new if new is not None else old
+    if field == "vehicles":
+        vin, year, make, model, *_ = _pad_sig(row, 8)
+        label = f"{' '.join(part for part in (year, make, model) if part).title()} — VIN {vin.upper() or 'missing'}"
+        labels = (
+            "VIN",
+            "Year",
+            "Make",
+            "Model",
+            "Weight (lb)",
+            "Vehicle type",
+            "Chassis",
+            "Body",
+        )
+        before, after = [], []
+        for name, a, b in zip(labels, _pad_sig(old or [], 8), _pad_sig(new or [], 8)):
+            if a != b:
+                before.append(f"{name}: {a or 'Not recorded'}")
+                after.append(f"{name}: {b or 'Will be cleared'}")
+        return (
+            label,
+            "\n".join(before) if old is not None else "—",
+            "\n".join(after) if new is not None else "—",
+        )
+    if field in {"drivers", "additional_interests"}:
+        label = "Driver" if field == "drivers" else "Additional interest"
+        return (
+            label,
+            _format_collection_item(field, old) if old else "—",
+            _format_collection_item(field, new) if new else "—",
+        )
+    if field == "general_liability.classifications":
+        label = f"GL classification — {row.get('class_code') or 'No code'}"
+        return (
+            label,
+            _format_simple_dict(old) if old else "—",
+            _format_simple_dict(new) if new else "—",
+        )
+    else:
+        code, _, _, vin, *_ = _pad_sig(row, 11)
+        label = (
+            (COVERAGE_REGISTRY.get(code.upper()) or {}).get("display_name")
+            or code.upper()
+            or row[2]
+            or "Coverage"
+        )
+        label += f" — Vehicle …{vin[-6:].upper()}" if vin else " — Policy-wide"
+        before = (
+            (_format_collection_item(field, old).partition("\n")[2] or "No amount recorded")
+            if old is not None
+            else "—"
+        )
+        after = (
+            (_format_collection_item(field, new).partition("\n")[2] or "No amount recorded")
+            if new is not None
+            else "—"
+        )
+        return label, before, after
 
 
 def _additional_interest_addition_pair(

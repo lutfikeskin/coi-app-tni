@@ -2741,7 +2741,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         review_text = re.sub(r"\s+", " ", review.text)
         assert "Existing policy found" in review_text
         assert 'id="review-diff-popover"' in review_text
-        assert "confirm_existing_update" in review_text
+        assert "confirm_existing_update" not in review_text
         assert "premium" in review_text.lower()
         assert "Update existing policy" in review_text
         assert "Create as new policy" in review_text
@@ -2769,28 +2769,13 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         )
         assert blocked.status_code in {400, 422}
 
-        unconfirmed_update = client.post(
-            f"{job_path}/save",
-            data={
-                "_csrf": session.csrf_token,
-                "expected_state_token": _state_token_from_html(review_text),
-                "idempotency_key": "match-update-unconfirmed",
-                "duplicate_action": "update_existing",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert unconfirmed_update.status_code in {400, 422}
-
         confirmed_update = client.post(
             f"{job_path}/save",
             data={
                 "_csrf": session.csrf_token,
                 "expected_state_token": _state_token_from_html(review_text),
                 "idempotency_key": "match-update-confirmed",
-                "reviewed_diff_token": _diff_token(review_text),
                 "duplicate_action": "update_existing",
-                "confirm_existing_update": "1",
                 # Submit the displayed NAIC unchanged, without refreshing Differences.
                 "naic_number": "24260",
             },
@@ -3356,6 +3341,8 @@ def test_review_rechecks_candidate_collections_and_current_policy(monkeypatch, t
     monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
     job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="live-review")
     payload = _saveable_payload()
+    payload["classification"]["document_type"] = "declarations_page"
+    payload["drivers"] = [{"full_name": "Driver One"}, {"full_name": "Driver Two"}]
     payload["policy"]["premium"] = "7200"
     payload["coverages"] = []
     vin = "1HGCM82633A004352"
@@ -3363,6 +3350,7 @@ def test_review_rechecks_candidate_collections_and_current_policy(monkeypatch, t
     with UnitOfWork(engine) as uow:
         assert PolicyReviewService(uow.session).save_reviewed(payload, commit=False).success
         uow.commit()
+    payload["drivers"].pop()
     payload["policy"]["premium"] = "8450"
     _execute_with_payload(engine, store, job_uuid, payload)
     path = f"/policies/process/jobs/{job_uuid}"
@@ -3424,7 +3412,11 @@ def test_review_rechecks_candidate_collections_and_current_policy(monkeypatch, t
         with UnitOfWork(engine) as uow:
             current = uow.session.query(Policy).one()
             assert current.premium == "7200" and len(current.vehicles) == 1
-            concurrent_payload = {**payload, "policy": {**payload["policy"], "premium": "8100"}}
+            concurrent_payload = {
+                **payload,
+                "drivers": [],
+                "policy": {**payload["policy"], "premium": "8100"},
+            }
             assert (
                 PolicyReviewService(uow.session)
                 .save_reviewed(concurrent_payload, commit=False)

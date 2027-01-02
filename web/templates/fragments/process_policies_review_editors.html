@@ -1,11 +1,11 @@
 {# Shared policy and extraction review fields. #}
-{% macro review_vehicle_editor(editor, saved_policy=false, corpus=false) -%}
+{% macro review_vehicle_editor(editor, saved_policy=false, corpus=false, explicit=true) -%}
 {% set fields = [('vin','VIN'),('year','Year'),('make','Make'),('model','Model')] if corpus else [('year','Year'),('make','Make'),('model','Model'),('vin','VIN'),('gvw','GVW pounds'),('type','Vehicle type'),('chassis','Chassis'),('body','Body')] %}
 {% set blank = 'Not recorded' if saved_policy else 'Not on document' if corpus else 'Not extracted' %}
 <section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-vehicle-editor aria-labelledby="review-vehicles-heading">
   <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-vehicles-heading">Vehicles</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
-  <input type="hidden" name="vehicles_present" value="1">
+  <input type="hidden" name="vehicles_present" value="{{ 1 if explicit else 0 }}">
   <div class="vehicle-editor-rows" data-vehicle-rows>
     {% for row in editor.rows %}
     <div class="review-collection-row" data-vehicle-row>
@@ -56,11 +56,11 @@
 </section>
 {%- endmacro %}
 
-{% macro review_driver_editor(editor, saved_policy=false) -%}
+{% macro review_driver_editor(editor, saved_policy=false, explicit=true) -%}
 <section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-driver-editor aria-labelledby="review-drivers-heading">
   <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-drivers-heading">Drivers</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
-  <input type="hidden" name="drivers_present" value="1">
+  <input type="hidden" name="drivers_present" value="{{ 1 if explicit else 0 }}">
   <div class="driver-editor-rows" data-driver-rows>
     {% for row in editor.rows %}
     <div class="review-collection-row" data-driver-row>
@@ -145,7 +145,7 @@
 </section>
 {%- endmacro %}
 
-{% macro review_coverage_editor(editor, saved_policy=false, corpus=false) -%}
+{% macro review_coverage_editor(editor, saved_policy=false, corpus=false, explicit=true) -%}
 {% set blank = 'Not recorded' if saved_policy else 'Not on document' if corpus else 'Not extracted' %}
 {% set limit_fields = [
   ('per_person', 'Per person'),
@@ -167,7 +167,7 @@
   {% elif not saved_policy %}
   <p class="section-empty">For vehicle-specific coverage, choose the vehicle shown on the document. Use one row per vehicle. If unsure, keep a draft and confirm before saving.</p>
   {% endif %}
-  <input type="hidden" name="coverages_present" value="1">
+  <input type="hidden" name="coverages_present" value="{{ 1 if explicit else 0 }}">
   <div class="coverage-editor-rows" data-coverage-rows>
     {% for row in editor.rows %}
     {% set row_n = loop.index %}
@@ -279,11 +279,11 @@
 </section>
 {%- endmacro %}
 
-{% macro review_interest_editor(editor, saved_policy=false) -%}
+{% macro review_interest_editor(editor, saved_policy=false, explicit=true) -%}
 <section class="{% if not saved_policy %}record-section {% endif %}review-data-section" data-interest-editor aria-labelledby="review-interests-heading">
   <div class="section-heading{% if saved_policy %} visually-hidden{% endif %}"><h3 id="review-interests-heading">Additional interests</h3></div>
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
-  <input type="hidden" name="interests_present" value="1">
+  <input type="hidden" name="interests_present" value="{{ 1 if explicit else 0 }}">
   <div class="interest-editor-rows" data-interest-rows>
     {% for row in editor.rows %}
     <div class="review-collection-row" data-interest-row>

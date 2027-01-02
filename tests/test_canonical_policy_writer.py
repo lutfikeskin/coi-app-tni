@@ -14,10 +14,12 @@ from core.application.canonical_policy_writer import (
     CanonicalProjectionResult,
     UnsuccessfulProjectionError,
 )
+from core.application.dto.extraction_review import ReviewCollectionOverrides
 from core.application.errors import (
     ApplicationValidationError,
     ConflictError,
 )
+from core.application.extraction_review import resolve_review_edits
 from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_factory import create_policy_instance
 from core.application.policy_lifecycle import PolicyLifecycleService
@@ -224,6 +226,9 @@ def test_reviewed_update_clears_extracted_children_and_preserves_interests(mock_
     assert [row.name for row in policy.additional_interests] == ["Bank Interest"]
 
     cleared = _payload("WRITER-KIDS", premium="$1,250")
+    cleared = resolve_review_edits(
+        cleared, collections=ReviewCollectionOverrides(vehicles=[], drivers=[], coverages=[])
+    )
     updated = review.save_reviewed(cleared, has_existing_policy=True)
     mock_db_session.refresh(policy)
     second = (
@@ -662,7 +667,10 @@ def test_re_extraction_preserves_existing_additional_interests(mock_db_session):
     assert [
         (interest.name, interest.address, interest.interest_type)
         for interest in policy.additional_interests
-    ] == [("Manual Certificate Holder", "100 Main St", "Certificate Holder")]
+    ] == [
+        ("Manual Certificate Holder", "100 Main St", "Certificate Holder"),
+        ("Extracted Replacement", "200 Other St", "Additional Insured"),
+    ]
     assert (
         mock_db_session.query(PolicyRevision)
         .filter_by(policy_term_id=policy.policy_term_id)
@@ -1157,18 +1165,18 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-EXT").one()
 
     assert mock_db_session.query(Policy).filter_by(policy_number="WRITER-EXT").count() == 1
-    assert mock_db_session.query(Vehicle).filter_by(policy_id=policy.id).count() == 0
-    assert mock_db_session.query(Driver).filter_by(policy_id=policy.id).count() == 0
-    assert mock_db_session.query(Coverage).filter_by(policy_id=policy.id).count() == 0
+    assert mock_db_session.query(Vehicle).filter_by(policy_id=policy.id).count() == 1
+    assert mock_db_session.query(Driver).filter_by(policy_id=policy.id).count() == 1
+    assert mock_db_session.query(Coverage).filter_by(policy_id=policy.id).count() == 1
     assert mock_db_session.query(AdditionalInterest).filter_by(policy_id=policy.id).count() == 1
 
     revisions = (
         mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.asc()).all()
     )
     assert [row.revision_number for row in revisions] == [1, 2]
-    assert revisions[1].canonical_snapshot["vehicles"] == []
-    assert revisions[1].canonical_snapshot["drivers"] == []
-    assert revisions[1].canonical_snapshot["coverages"] == []
+    assert revisions[1].canonical_snapshot["vehicles"] == first.canonical_snapshot["vehicles"]
+    assert revisions[1].canonical_snapshot["drivers"] == first.canonical_snapshot["drivers"]
+    assert revisions[1].canonical_snapshot["coverages"] == first.canonical_snapshot["coverages"]
     assert [row["name"] for row in revisions[1].canonical_snapshot["additional_interests"]] == [
         "Bank Interest"
     ]

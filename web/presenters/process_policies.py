@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import urlencode
@@ -29,6 +29,7 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label
+from core.collection_compare import UpdateImpact
 from policyextract.ontology.display import coverage_display_order
 from policyextract.ontology.registry import (
     COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
@@ -388,6 +389,11 @@ class ProcessPoliciesReviewView:
     has_draft: bool = False
     review_state_token: str = ""
     reviewed_diff_token: str = ""
+    update_mode: str | None = None
+    update_lock_reason: str = ""
+    update_notices: tuple[str, ...] = ()
+    edited_fields: tuple[str, ...] = ()
+    impact: UpdateImpact = field(default_factory=UpdateImpact)
     draft_action: str = ""
     draft_discard_action: str = ""
     draft_notice: str = ""
@@ -422,7 +428,31 @@ class ProcessPoliciesReviewView:
 
     @property
     def requires_update_confirmation(self) -> bool:
-        return self.can_save and self.has_existing_policy and not self.is_noop_match
+        return self.can_save and self.has_existing_policy and self.impact.destructive
+
+    @property
+    def save_label(self) -> str:
+        if not self.requires_update_confirmation:
+            return "Save to the Database"
+        actions = []
+        count = sum(self.impact.removals.values())
+        if count:
+            names = {
+                "vehicles": "vehicle",
+                "drivers": "driver",
+                "coverages": "coverage",
+                "additional_interests": "additional interest",
+                "general_liability.classifications": "GL classification",
+            }
+            noun = (
+                names[next(iter(self.impact.removals))]
+                if len(self.impact.removals) == 1
+                else "item"
+            )
+            actions.append(f"remove {count} {noun}{'s' if count != 1 else ''}")
+        if reductions := self.impact.reductions:
+            actions.append(f"reduce {reductions} limit{'s' if reductions != 1 else ''}")
+        return "Update policy & " + " and ".join(actions)
 
 
 def _fmt_dt(value) -> str:
@@ -1096,9 +1126,7 @@ def present_process_policies_review(
         duplicate_action=duplicate.action if duplicate else "—",
         duplicate_message=duplicate.message if duplicate else "—",
         duplicate_policy_href=duplicate_policy_href,
-        duplicate_change_count=str(
-            sum(1 for row in review.diff_rows if row.change_kind != "unchanged")
-        ),
+        duplicate_change_count=str(review.diff_count),
         run_href=run_href,
         job_href=f"/policies/process/jobs/{review.job_uuid}",
         back_href="/policies/process",
@@ -1120,6 +1148,11 @@ def present_process_policies_review(
         has_draft=bool(review.has_draft),
         review_state_token=review.review_state_token,
         reviewed_diff_token=review.reviewed_diff_token,
+        impact=review.impact,
+        update_mode=review.update_mode,
+        update_lock_reason=review.update_lock_reason,
+        update_notices=review.update_notices,
+        edited_fields=review.edited_fields,
         draft_action=f"/policies/process/jobs/{review.job_uuid}/review/draft",
         draft_discard_action=f"/policies/process/jobs/{review.job_uuid}/review/draft/discard",
         draft_notice=draft_notice,
