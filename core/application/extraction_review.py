@@ -1221,7 +1221,11 @@ def build_diff_rows(
             continue
         old_value = change.get("old_value")
         new_value = change.get("new_value")
-        if field in {"vehicles", "coverages", "drivers", "additional_interests"}:
+        # PDF interests use the additions-only history formatter below. Only
+        # an explicit editor replacement can remove an existing interest.
+        if field in {"vehicles", "coverages", "drivers"} or (
+            field == "additional_interests" and preview.interests_edited
+        ):
             append_schedule(field, old_value, new_value)
             continue
         if field == "product_extensions":

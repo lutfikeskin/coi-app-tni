@@ -33,6 +33,7 @@ class PolicyReviewPreview:
     has_existing_policy: bool
     duplicate_action: str
     prepared_candidate: dict[str, Any] | None = None
+    interests_edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,8 @@ class PolicyReviewService:
             diff_preview=diff_preview,
             has_existing_policy=has_existing_policy,
             duplicate_action="update_existing" if has_existing_policy else "create_new",
+            interests_edited="additional_interests"
+            in extraction_result.get("_review_collections", ()),
             prepared_candidate=(
                 diff_preview["prepared_candidate"]
                 if diff_preview

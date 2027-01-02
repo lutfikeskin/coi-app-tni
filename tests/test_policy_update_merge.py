@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import text
 
 from core.application.document_issuances import record_certificate_issuance
+from core.application.dto.extraction_review import ReviewCollectionOverrides
 from core.application.extraction_review import build_diff_rows, resolve_review_edits
 from core.application.policy_factory import prepare_extraction_candidate
 from core.application.policy_persistence import PolicyPersistenceService
@@ -174,6 +175,59 @@ def test_scalar_omissions_and_explicit_clears(mock_db_session):
         result[key] is None
         for key in ("premium", "business_name", "naic_number", "insured_address")
     )
+
+
+@pytest.mark.parametrize("street", [None, "1 Test St"])
+def test_partial_address_updates_and_review_clears(mock_db_session, street):
+    data = _fleet()
+    data["policy"]["insured_address"] = street
+    policy = _seed(mock_db_session, data)
+    update = _full_payload()
+
+    def address(source):
+        candidate = prepare_extraction_candidate(source, policy)["policy"]
+        return tuple(
+            candidate[key]
+            for key in ("insured_address", "insured_city", "insured_state_code", "insured_zip")
+        )
+
+    assert address(update) == (street, "Test", "NY", "10001")
+    update["policy"].update(insured_address=None, insured_city="New City", insured_zip=None)
+    expected = (street, "Test" if street else "New City", "NY", "10001")
+    assert address(update) == expected
+    update["policy"]["insured_address"] = "  "
+    assert address(update) == expected
+    cleared = resolve_review_edits(update, {"insured_address": "", "insured_city": ""})
+    assert address(cleared) == (None, None, "NY", "10001")
+    update["policy"] = {**_full_payload()["policy"], "insured_address": "2 Other St"}
+    assert address(update) == ("2 Other St", None, None, None)
+
+
+def test_review_distinguishes_interest_enrichment_from_manual_removal(mock_db_session):
+    data = _fleet()
+    data["additional_interests"].append(
+        {"name": "Other Holder", "interest_type": "Certificate Holder"}
+    )
+    _seed(mock_db_session, data)
+    service = PolicyReviewService(mock_db_session)
+    update = _full_payload()
+    extracted = service.preview(resolve_review_edits(update))
+    additions = [row for row in build_diff_rows(extracted) if row.field == "additional_interests"]
+    assert [row.change_kind for row in additions] == ["added"]
+    assert "1 Finance Way" in additions[0].edited_value
+    assert "Other Holder" not in additions[0].edited_value
+    assert not extracted.diff_preview["impact"].destructive
+
+    manual = service.preview(
+        resolve_review_edits(update, collections=ReviewCollectionOverrides(interests=[]))
+    )
+    removals = [row for row in build_diff_rows(manual) if row.field == "additional_interests"]
+    assert [row.change_kind for row in removals] == ["removed", "removed"]
+    assert {row.database_value.splitlines()[0] for row in removals} == {
+        "Other Holder",
+        "Bank Interest",
+    }
+    assert manual.diff_preview["impact"].removals == {"additional_interests": 2}
 
 
 @pytest.mark.parametrize(

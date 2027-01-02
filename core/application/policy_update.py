@@ -94,9 +94,13 @@ def hydrate_scalars(source: dict, existing: Policy) -> None:
     """An explicit empty review value is a clear, never a missing PDF fact."""
     policy = source["policy"]
     keys = ["financial_responsibility_name", "state", "business_name"]
-    if policy.get("insured_address") is None:
+    if not normalize_string(policy.get("insured_address")):
+        # A partial location cannot replace part of a street-backed address.
+        # Without a street on either side, each locality field stands on its own.
+        has_street = bool(normalize_string(existing.insured_address))
+        edited = source.get("_review_policy_fields", ())
         for key in ADDRESS:
-            if key not in source.get("_review_policy_fields", ()):
+            if key not in edited and (has_street or not normalize_string(policy.get(key))):
                 policy[key] = getattr(existing, key)
     if (
         policy.get("premium") is None
