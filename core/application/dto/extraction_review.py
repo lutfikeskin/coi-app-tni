@@ -170,6 +170,7 @@ class ExtractionReviewRead:
     draft_version: int = 0
     has_draft: bool = False
     review_state_token: str = ""
+    reviewed_diff_token: str = ""
     has_source_document: bool = False
     document_href: str | None = None
     is_endorsement: bool = False

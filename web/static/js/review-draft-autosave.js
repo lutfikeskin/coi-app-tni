@@ -116,13 +116,95 @@
     cancelPendingReviewDraftAutosave();
     timer = setTimeout(() => sendReviewDraftAutosave(form), delay);
   };
+  let previewRequest;
+  const invalidateConfirmation = (form) => {
+    previewRequest?.abort();
+    const confirmation = form.elements.confirm_existing_update;
+    if (confirmation) confirmation.checked = false;
+    const token = form.elements.reviewed_diff_token;
+    if (token) token.value = '';
+    const count = document.querySelector('[data-review-differences] .review-diff-count');
+    if (count) count.hidden = true;
+  };
+
+  // The dialog is outside the form. Always submit the live controls, including
+  // collection presence markers for schedules whose last row was just deleted.
+  document.body.addEventListener('click', async (event) => {
+    const form = document.getElementById('process-policies-review-form');
+    if (!reviewDraftForm(form)) return;
+    if (event.target === form.elements.confirm_existing_update && form.elements.reviewed_diff_token?.value === '') {
+      event.preventDefault();
+      document.querySelector('[data-review-differences]').click();
+      return;
+    }
+    const trigger = event.target.closest('[data-review-differences]');
+    if (!trigger) return;
+    const dialog = document.getElementById('review-diff-popover');
+    const body = dialog.querySelector('.review-diff-popover-body');
+    body.textContent = 'Comparing with the current policy…';
+    previewRequest?.abort();
+    const request = new AbortController();
+    previewRequest = request;
+    const snapshot = serializeForm(form);
+    try {
+      // Let any pending draft finish first so we submit its fresh state token.
+      cancelPendingReviewDraftAutosave();
+      await inFlight;
+      if (request.signal.aborted || !form.isConnected) return;
+      if (form.dataset.conflict) throw new Error();
+      const response = await fetch(trigger.dataset.reviewDifferences, {
+        method: 'POST',
+        body: new URLSearchParams(new FormData(form)),
+        signal: request.signal,
+      });
+      if (!response.ok) throw new Error();
+      const html = await response.text();
+      if (request.signal.aborted || !form.isConnected || !dialog.open) return;
+      const fragment = new DOMParser().parseFromString(html, 'text/html');
+      const fresh = fragment.querySelector('.review-diff-popover-body');
+      const controls = fragment.querySelector('[data-fresh-confirmation]')?.content;
+      if (!fresh || !controls || snapshot !== serializeForm(form)) throw new Error();
+      const nextToken = controls.querySelector('[name="reviewed_diff_token"]')?.value;
+      if (form.elements.reviewed_diff_token?.value !== nextToken) {
+        form.querySelector('[data-update-confirmation]').replaceChildren(controls);
+        const note = form.querySelector('[data-confirmation-note]');
+        if (note) note.hidden = !nextToken;
+      }
+      const count = trigger.querySelector('.review-diff-count');
+      count.textContent = fresh.dataset.changeCount + ' changed';
+      count.hidden = false;
+      const match = trigger.closest('.review-match-summary');
+      match.querySelector('#review-match-heading').textContent = fresh.dataset.matchHeading;
+      match.querySelector('.review-match-banner-copy p').textContent = fresh.dataset.matchMessage;
+      match.querySelector('.review-match-note-success')?.remove();
+      const link = match.querySelector('.review-match-action-link');
+      if (link) {
+        link.hidden = !fresh.dataset.policyHref;
+        if (!link.hidden) link.href = fresh.dataset.policyHref;
+      }
+      match.querySelector('.review-match-decision').hidden = !fresh.dataset.policyHref;
+      body.replaceWith(fresh);
+    } catch {
+      if (request.signal.aborted) return;
+      invalidateConfirmation(form);
+      body.textContent = 'Differences could not be loaded. Check your edits and try again before confirming.';
+    } finally {
+      if (request === previewRequest && form.isConnected && isDirtyLeaveForm(form)) {
+        scheduleReviewDraftAutosave(form);
+      }
+    }
+  });
+
   const changed = (event) => {
     if (isReviewSaveOnlyControl(event.target)) {
       event.target.closest('.update-confirmation')?.classList.remove('is-invalid');
       return;
     }
-    const form = event.target.closest('form[data-review-draft-autosave]');
-    if (!form || reviewSaveInProgress || form.dataset.conflict) return;
+    // Duplicate-action radios belong to the form via the form attribute.
+    const form = event.target.form || event.target.closest('form');
+    if (!reviewDraftForm(form)) return;
+    invalidateConfirmation(form);
+    if (reviewSaveInProgress || form.dataset.conflict) return;
     const field = event.target.closest('[data-review-field]');
     const restore = field?.querySelector('[data-restore-field]');
     if (restore) {
@@ -168,6 +250,7 @@
         ? document.querySelector(`input[name="related_policy_id"][form="${CSS.escape(formId)}"]`)
         : null);
     if (hidden instanceof HTMLInputElement) {
+      invalidateConfirmation(form);
       hidden.value = button.getAttribute('data-set-related-policy') || '';
     }
   });

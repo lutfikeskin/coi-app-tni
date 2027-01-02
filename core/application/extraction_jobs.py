@@ -98,7 +98,7 @@ from core.application.pdf_upload import (
     store_quarantine_pdf,
 )
 from core.application.policy_factory import is_malformed_explicit_naic
-from core.application.policy_review import PolicyReviewService
+from core.application.policy_review import PolicyReviewPreview, PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
@@ -229,6 +229,29 @@ def _validate_review_draft_payload(payload: object) -> dict:
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise invalid
     return payload
+
+
+def _reviewed_diff_token(preview: PolicyReviewPreview | None, action: str | None) -> str:
+    """Bind acceptance to the prepared replacement and the record it was compared with."""
+    if not preview or not preview.has_existing_policy or not preview.diff_preview:
+        return ""
+    diff = preview.diff_preview
+    canonical = json.dumps(
+        {
+            "action": action or preview.duplicate_action,
+            "policy_id": diff["prepared_policy_id"],
+            "version": diff["prepared_policy_version"],
+            "revision_id": diff["prepared_revision_id"],
+            "changes": diff["changes"],
+            # Bind to the exact content compared with the saved revision. The prepared
+            # input can also contain source aliases (e.g. naic) and extraction metadata.
+            "candidate": diff["canonical_candidate"],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compute_review_state_token(
@@ -696,6 +719,7 @@ class JobReviewSaveCommand:
     product_extension_overrides: Mapping[str, object] | None = None
     duplicate_action: str | None = None
     confirm_existing_update: bool = False
+    reviewed_diff_token: str = ""
     review_identity: ReviewIdentityDecision | None = None
     commercial_owner_name: str = ""
     related_policy_id: int | None = None
@@ -1845,6 +1869,7 @@ class ExtractionJobService:
         submitted_policy_overrides: Mapping[str, str] | None = None,
         submitted_collections: ReviewCollectionOverrides | None = None,
         submitted_product_extensions: Mapping[str, object] | None = None,
+        selected_duplicate_action: str = "",
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         caller_in_tx = self.session.in_transaction()
@@ -1982,6 +2007,7 @@ class ExtractionJobService:
             submitted_policy_overrides=submitted_policy_overrides,
             submitted_collections=submitted_collections,
             submitted_product_extensions=submitted_product_extensions,
+            selected_duplicate_action=selected_duplicate_action,
             policy_field_errors=policy_field_errors,
             has_source_document=has_source_document,
             document_href=document_href,
@@ -2379,6 +2405,7 @@ class ExtractionJobService:
             product_extension_overrides=command.product_extension_overrides,
             duplicate_action=command.duplicate_action,
             confirm_existing_update=command.confirm_existing_update,
+            reviewed_diff_token=command.reviewed_diff_token,
             confirm_customer_id=identity.confirm_customer_id,
             deny_customer_match=identity.deny_customer_match,
             commercial_owner_name=command.commercial_owner_name,
@@ -2401,6 +2428,7 @@ class ExtractionJobService:
         product_extension_overrides: Mapping[str, object] | None = None,
         duplicate_action: str | None = None,
         confirm_existing_update: bool = False,
+        reviewed_diff_token: str = "",
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
@@ -2592,7 +2620,7 @@ class ExtractionJobService:
 
         reviewed = flatten_reviewed_coi_summary(reviewed)
         review = PolicyReviewService(self.session, actor=self.actor)
-        preview = review.preview(reviewed)
+        preview = review.preview(reviewed, lock_existing=True)
 
         # B1 + M1 + H2: Validate the EXACT merged candidate immediately before persistence.
         if require_pass:
@@ -2616,11 +2644,14 @@ class ExtractionJobService:
         _validate_raw_naic_before_save(reviewed, explicit_override_naic=explicit_override_naic)
         _validate_required_save_fields(reviewed)
 
+        current_diff_token = _reviewed_diff_token(preview, action)
+        needs_confirmation = preview.has_existing_policy and (
+            not preview.diff_preview or preview.diff_preview["is_changed"]
+        )
         if (
-            preview.has_existing_policy
-            and preview.diff_preview
-            and preview.diff_preview.get("is_changed")
-            and not confirm_existing_update
+            (needs_confirmation and (not confirm_existing_update or not reviewed_diff_token))
+            or (reviewed_diff_token and reviewed_diff_token != current_diff_token)
+            or (preview.has_existing_policy and related_policy_id and relationship_type)
         ):
             raise ApplicationValidationError(
                 "Review the differences and confirm the existing-policy update before saving.",
@@ -3035,7 +3066,7 @@ class ExtractionJobService:
             )
             # Show the vehicle the save will use, so errors land on the right row.
             assign_sole_vehicle(hydrated.get("coverages"), hydrated.get("vehicles"))
-            preview = review_svc.preview(hydrated)
+            preview = review_svc.preview(flatten_reviewed_coi_summary(hydrated))
             if preview.has_existing_policy:
                 hydrated["additional_interests"] = preview.prepared_candidate[
                     "additional_interests"
@@ -3145,6 +3176,7 @@ class ExtractionJobService:
         )
         return replace(
             read,
+            reviewed_diff_token=_reviewed_diff_token(preview, read.selected_duplicate_action),
             interest_editor=None
             if preview and preview.has_existing_policy
             else read.interest_editor,
@@ -3160,6 +3192,7 @@ class ExtractionJobService:
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
         product_extension_overrides: Mapping[str, object] | None = None,
+        selected_duplicate_action: str = "",
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         """Rebuild review UI preserving submitted values (409/422 paths)."""
@@ -3176,6 +3209,7 @@ class ExtractionJobService:
             submitted_policy_overrides=form_policy,
             submitted_collections=collection_overrides,
             submitted_product_extensions=product_extension_overrides,
+            selected_duplicate_action=selected_duplicate_action,
             policy_field_errors=policy_field_errors,
         )
 

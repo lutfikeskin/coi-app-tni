@@ -80,8 +80,9 @@
       hide() {
         const hadCancelFocus = progress && progress.contains(document.activeElement);
         if (progress) progress.hidden = true;
-        if (button) button.disabled = false;
         form?.removeAttribute('aria-busy');
+        if (button?.hasAttribute('data-upload-start')) describeUploadSelection(form);
+        else if (button) button.disabled = false;
         if (hadCancelFocus && button instanceof HTMLElement) {
           button.focus({ preventScroll: true });
         }
@@ -221,20 +222,30 @@
     const list = form.querySelector('[data-upload-list]');
     if (!input || !summary || !selection || !list) return;
     const files = input.files ? [...input.files] : [];
+    const start = form.querySelector('[data-upload-start]');
+    const maxFiles = Number(form.dataset.uploadMaxFiles || '10');
+    const maxBytes = Number(form.dataset.uploadMaxBytes || String(25 * 1024 * 1024));
+    const issues = files.map((file) => {
+      const pdf = file.type ? ['application/pdf', 'application/x-pdf'].includes(file.type)
+        : file.name.toLowerCase().endsWith('.pdf');
+      if (!pdf) return 'Not a PDF';
+      if (!file.size) return 'Empty file';
+      if (file.size > maxBytes) return 'Exceeds ' + formatUploadBytes(maxBytes);
+      return '';
+    });
+    const warnings = [];
+    if (files.length > maxFiles) warnings.push(`Remove ${files.length - maxFiles} to start (max ${maxFiles}).`);
+    if (issues.some(Boolean)) warnings.push('Remove the invalid files before starting.');
+    if (start) {
+      input.setCustomValidity(warnings.join(' '));
+      start.disabled = !files.length || warnings.length > 0 || form.hasAttribute('aria-busy');
+    }
     list.replaceChildren();
     if (!files.length) {
       summary.textContent = '';
       selection.hidden = true;
       return;
     }
-    const maxFiles = Number(form.dataset.uploadMaxFiles || '10');
-    const maxBytes = Number(form.dataset.uploadMaxBytes || String(25 * 1024 * 1024));
-    const warnings = [];
-    if (files.length > maxFiles) warnings.push(`Only the first ${maxFiles} files will be accepted.`);
-    const oversized = files.filter((f) => f.size > maxBytes);
-    if (oversized.length) warnings.push(`${oversized.length} file(s) exceed the size limit.`);
-    const nonPdf = files.filter((f) => f.type && f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf'));
-    if (nonPdf.length) warnings.push(`${nonPdf.length} file(s) are not PDFs.`);
     const base = `${files.length} file${files.length === 1 ? '' : 's'} selected.`;
     summary.textContent = warnings.length ? `${base} ${warnings.join(' ')}` : base;
     files.forEach((file, index) => {
@@ -245,6 +256,7 @@
       const remove = document.createElement('button');
       name.textContent = file.name;
       size.textContent = `${Math.max(1, Math.round(file.size / 1024)).toLocaleString()} KB`;
+      if (issues[index]) size.textContent += ' · ' + issues[index];
       details.append(name, size);
       remove.type = 'button';
       remove.className = 'quiet-button';
@@ -306,6 +318,8 @@
 
   const wireDropzones = () => document.querySelectorAll('[data-upload-dropzone]:not([data-dropzone-wired])').forEach((zone) => {
     zone.dataset.dropzoneWired = '1';
+    const form = zone.closest('form[data-upload-form]');
+    if (form?.querySelector('[data-upload-start]')) describeUploadSelection(form);
     ['dragenter', 'dragover'].forEach((type) => {
       zone.addEventListener(type, (event) => {
         event.preventDefault();

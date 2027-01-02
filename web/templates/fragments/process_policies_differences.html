@@ -1,0 +1,42 @@
+<div class="review-diff-popover-body" data-change-count="{{ review.duplicate_change_count }}"
+     data-policy-href="{{ review.duplicate_policy_href or '' }}" data-match-message="{{ review.duplicate_message }}"
+     data-match-heading="{% if review.is_noop_match %}Policy already up to date{% elif review.has_existing_policy %}Existing policy found{% else %}No existing policy found{% endif %}">
+  {% if not review.has_existing_policy %}
+  <p>No existing policy matches these details. Check the policy number before saving.</p>
+  {% elif review.is_noop_match %}
+  <p>The policy is already up to date.</p>
+  {% else %}
+  <p>These are the changes saving will make. Items marked “Will be removed” are missing from this review and will be deleted from the current policy.</p>
+  <div class="review-diff-list">
+    {% for field, group in review.diff_rows | groupby('field') %}
+    {% if field in ('vehicles', 'coverages') %}
+    <details class="review-diff-item">
+      <summary>{{ field | title }} — {{ group | selectattr('change_kind', 'equalto', 'changed') | list | length }} changed, {{ group | selectattr('change_kind', 'equalto', 'added') | list | length }} added, {{ group | selectattr('change_kind', 'equalto', 'removed') | list | length }} removed</summary>
+    {% endif %}
+    {% for row in group %}{% if row.change_kind != 'unchanged' %}
+    {% set metadata = row.field in ('premium_source', 'premium_synced_at', 'premium_match_status', 'policy_type', 'document_type') %}
+    {% if metadata %}<details class="review-diff-item"><summary>Classification / source metadata — {{ row.label }}</summary>{% endif %}
+    <article class="review-diff-item review-diff-item-{{ row.change_kind }}">
+      <h4>{{ row.label }}</h4>
+      {% if row.change_kind == 'removed' %}<p>Will be removed</p>{% elif row.change_kind == 'added' %}<p>Will be added</p>{% endif %}
+      <div class="review-diff-pair">
+        <div class="review-diff-side">
+          <span class="review-diff-kicker">Current policy</span>
+          <p class="review-diff-value{% if row.database_value == '—' or row.database_value == 'None' %} is-empty{% endif %}">{{ row.database_value }}</p>
+        </div>
+        <div class="review-diff-side">
+          <span class="review-diff-kicker">After saving</span>
+          <p class="review-diff-value{% if row.edited_value == '—' or row.edited_value == 'None' %} is-empty{% endif %}">{{ row.edited_value }}</p>
+        </div>
+      </div>
+    </article>
+    {% if metadata %}</details>{% endif %}
+    {% endif %}{% endfor %}
+    {% if field in ('vehicles', 'coverages') %}</details>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% if live_preview %}
+<template data-fresh-confirmation>{% include "fragments/process_policies_confirmation.html" %}</template>
+{% endif %}

@@ -2689,6 +2689,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                     "insured_name": "Ada Lovelace",
                     "policy_number": "MATCH-EXACT-1",
                     "carrier_name": "Example Mutual",
+                    "naic_number": "24260",
                     "effective_date": "2026-01-01",
                     "expiration_date": "2027-01-01",
                     "premium": "1200",
@@ -2787,8 +2788,11 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 "_csrf": session.csrf_token,
                 "expected_state_token": _state_token_from_html(review_text),
                 "idempotency_key": "match-update-confirmed",
+                "reviewed_diff_token": _diff_token(review_text),
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
+                # Submit the displayed NAIC unchanged, without refreshing Differences.
+                "naic_number": "24260",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
@@ -2800,6 +2804,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert policy.customer_id == customer_id
         assert policy.account_id == account_id
         assert policy.premium == "1200"
+        assert policy.naic_number == "24260"
         assert uow.session.get(Account, account_id).display_name == "Existing account"
         assert uow.session.get(Customer, customer_id).full_name == "Ada Lovelace LLC"
         assert uow.session.query(Account).count() == 1
@@ -3327,3 +3332,115 @@ def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tm
     with UnitOfWork(engine) as uow:
         saved_policy = uow.session.query(Policy).filter_by(policy_number="POL-422-OK").one()
         assert saved_policy.insured_name == "Valid Insured LLC"
+
+
+def _diff_token(html):
+    match = re.search(r'name="reviewed_diff_token" value="([^"]+)"', html)
+    assert match, "expected a token for the displayed differences"
+    return match.group(1)
+
+
+def test_review_rechecks_candidate_collections_and_current_policy(monkeypatch, tmp_path):
+    from core.application.policy_review import PolicyReviewService
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+
+    db_path = tmp_path / "live-review.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="live-review")
+    payload = _saveable_payload()
+    payload["policy"]["premium"] = "7200"
+    payload["coverages"] = []
+    vin = "1HGCM82633A004352"
+    payload["vehicles"] = [{"vin": vin, "year": 2022, "make": "Demo", "model": "Test"}]
+    with UnitOfWork(engine) as uow:
+        assert PolicyReviewService(uow.session).save_reviewed(payload, commit=False).success
+        uow.commit()
+    payload["policy"]["premium"] = "8450"
+    _execute_with_payload(engine, store, job_uuid, payload)
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"{path}/review")
+        form = {
+            "_csrf": session.csrf_token,
+            "expected_state_token": _state_token_from_html(page.text),
+            "duplicate_action": "update_existing",
+            "idempotency_key": "save-live",
+            "confirm_existing_update": "1",
+            "reviewed_diff_token": _diff_token(page.text),
+        }
+
+        def reject_stale(**edits):
+            form.update(edits)
+            response = client.post(f"{path}/save", data=form, follow_redirects=False)
+            assert response.status_code in {400, 422}
+            assert "Review the differences" in response.text
+            assert _state_token_from_html(response.text) == form["expected_state_token"]
+            assert _diff_token(response.text) != form["reviewed_diff_token"]
+            form["reviewed_diff_token"] = _diff_token(response.text)
+            return response.text
+
+        for invalid in (
+            {"reviewed_diff_token": ""},
+            {"duplicate_action": "create_new"},
+            {"relationship_type": "renewal", "related_policy_id": "1"},
+        ):
+            refused = client.post(f"{path}/save", data={**form, **invalid}, follow_redirects=False)
+            assert refused.status_code in {400, 422}
+            assert "Review the differences" in refused.text
+
+        scalar = reject_stale(premium="9325")
+        assert 'value="9325"' in scalar
+        assert ">9325</p>" in scalar
+        edited = reject_stale(
+            **{"vehicles_present": "1", "vehicles.0.vin": vin, "vehicles.0.year": "2025"}
+        )
+        assert "Year: 2025" in edited
+        assert 'value="2025"' in edited
+        preview = client.post(
+            f"{path}/review/differences",
+            data={**form, "vehicles.1.vin": "1M8GDM9AXKP042788", "vehicles.1.year": "2024"},
+        )
+        assert preview.status_code == 200
+        assert "1 added" in preview.text and "Year: 2025" in preview.text
+        assert _diff_token(preview.text) != form["reviewed_diff_token"]
+        invalid_row = client.post(
+            f"{path}/review/differences", data={**form, "vehicles.0.year": "not-a-year"}
+        )
+        assert invalid_row.status_code == 422
+        assert 'name="reviewed_diff_token"' not in invalid_row.text
+        del form["vehicles.0.vin"], form["vehicles.0.year"]
+        removed = reject_stale()
+        assert "Will be removed" in removed
+        assert 'name="vehicles.0.vin"' not in removed
+        with UnitOfWork(engine) as uow:
+            current = uow.session.query(Policy).one()
+            assert current.premium == "7200" and len(current.vehicles) == 1
+            concurrent_payload = {**payload, "policy": {**payload["policy"], "premium": "8100"}}
+            assert (
+                PolicyReviewService(uow.session)
+                .save_reviewed(concurrent_payload, commit=False)
+                .success
+            )
+            uow.commit()
+        concurrent = reject_stale()
+        assert ">8100</p>" in concurrent and ">9325</p>" in concurrent
+        assert "Will be removed" in concurrent
+        preview = client.post(f"{path}/review/differences", data=form)
+        assert preview.status_code == 200
+        assert "Will be removed" in preview.text and ">9325</p>" in preview.text
+        assert _diff_token(preview.text) == form["reviewed_diff_token"]
+        saved = client.post(f"{path}/save", data=form, follow_redirects=False)
+        assert saved.status_code == 303
+    with UnitOfWork(engine) as uow:
+        current = uow.session.query(Policy).one()
+        assert current.premium == "9325"
+        assert not current.vehicles

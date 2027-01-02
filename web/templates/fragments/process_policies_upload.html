@@ -22,7 +22,7 @@
       </div>
       <div class="upload-selection" data-upload-selection hidden>
         <div class="upload-selection-heading">
-          <strong data-upload-summary></strong>
+          <strong data-upload-summary role="status"></strong>
           <button type="button" class="quiet-button" data-upload-clear>Clear all</button>
         </div>
         <ul data-upload-list></ul>
@@ -56,7 +56,7 @@
       </div>
     </details>
     <div class="process-upload-actions">
-      <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
+      <button type="submit" class="primary-button process-primary-action" data-upload-start>Start Extraction</button>
       <div id="upload-progress" class="upload-progress" hidden role="status" aria-live="polite" aria-busy="true"
         data-phase="prepare">
         <div class="upload-progress-header">

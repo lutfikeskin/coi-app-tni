@@ -80,6 +80,7 @@
         {% if review.run_href %}<a class="review-technical-link" href="{{ review.run_href }}">Technical details</a>{% endif %}
       </div>
 
+      {% set show_differences = review.diff_rows or (review.can_save and review.has_existing_policy) %}
       {% if review.has_existing_policy or review.related_policies %}
       <section class="review-match-summary{% if review.has_existing_policy %} review-match-summary-duplicate{% elif review.is_noop_match %} review-match-summary-noop{% endif %}" aria-labelledby="review-match-heading">
         <div class="review-match-banner">
@@ -93,10 +94,10 @@
         <p class="review-match-note review-match-note-success" role="status">Saving acknowledges the exact match without writing policy history.</p>
         {% endif %}
 
-        {% if review.diff_rows or review.duplicate_policy_href %}
+        {% if show_differences or review.duplicate_policy_href %}
         <div class="review-match-toolbar">
-          {% if review.diff_rows %}
-          <button type="button" class="review-match-action review-match-action-diff secondary-button" command="show-modal" commandfor="review-diff-popover" data-dialog-open="review-diff-popover">
+          {% if show_differences %}
+          <button type="button" class="review-match-action review-match-action-diff secondary-button" command="show-modal" commandfor="review-diff-popover" data-dialog-open="review-diff-popover" data-review-differences="{{ review.job_href }}/review/differences">
             View differences
             <span class="review-diff-count">{{ review.duplicate_change_count }} changed</span>
           </button>
@@ -107,43 +108,13 @@
         </div>
         {% endif %}
 
-        {% if review.diff_rows %}
+        {% if show_differences %}
         <dialog id="review-diff-popover" class="review-diff-popover" closedby="any" aria-labelledby="review-diff-popover-heading">
           <div class="review-diff-popover-heading">
             <h3 id="review-diff-popover-heading">Differences</h3>
             <button type="button" class="review-diff-popover-close" command="close" commandfor="review-diff-popover" data-dialog-close="review-diff-popover" aria-label="Close differences">×</button>
           </div>
-          <div class="review-diff-popover-body">
-            <p>These are the changes saving will make. Items marked “Will be removed” are missing from this review and will be deleted from the current policy.</p>
-            <div class="review-diff-list">
-              {% for field, group in review.diff_rows | groupby('field') %}
-              {% if field in ('vehicles', 'coverages') %}
-              <details class="review-diff-item">
-                <summary>{{ field | title }} — {{ group | selectattr('change_kind', 'equalto', 'changed') | list | length }} changed, {{ group | selectattr('change_kind', 'equalto', 'added') | list | length }} added, {{ group | selectattr('change_kind', 'equalto', 'removed') | list | length }} removed</summary>
-              {% endif %}
-              {% for row in group %}{% if row.change_kind != 'unchanged' %}
-              {% set metadata = row.field in ('premium_source', 'premium_synced_at', 'premium_match_status', 'policy_type', 'document_type') %}
-              {% if metadata %}<details class="review-diff-item"><summary>Classification / source metadata — {{ row.label }}</summary>{% endif %}
-              <article class="review-diff-item review-diff-item-{{ row.change_kind }}">
-                <h4>{{ row.label }}</h4>
-                {% if row.change_kind == 'removed' %}<p>Will be removed</p>{% elif row.change_kind == 'added' %}<p>Will be added</p>{% endif %}
-                <div class="review-diff-pair">
-                  <div class="review-diff-side">
-                    <span class="review-diff-kicker">Current policy</span>
-                    <p class="review-diff-value{% if row.database_value == '—' or row.database_value == 'None' %} is-empty{% endif %}">{{ row.database_value }}</p>
-                  </div>
-                  <div class="review-diff-side">
-                    <span class="review-diff-kicker">After saving</span>
-                    <p class="review-diff-value{% if row.edited_value == '—' or row.edited_value == 'None' %} is-empty{% endif %}">{{ row.edited_value }}</p>
-                  </div>
-                </div>
-              </article>
-              {% if metadata %}</details>{% endif %}
-              {% endif %}{% endfor %}
-              {% if field in ('vehicles', 'coverages') %}</details>{% endif %}
-              {% endfor %}
-            </div>
-          </div>
+          {% include "fragments/process_policies_differences.html" %}
         </dialog>
         {% endif %}
 
@@ -215,7 +186,7 @@
         <div class="form-notice notice-warning" role="alert">
           {% if review.system_review_disposition == "BLOCK" or has_policy_errors or has_collection_errors %}
           <strong>Correct the highlighted information before saving.</strong>
-          <p>The checkbox confirms the proposed changes; it does not override errors in the extracted data.</p>
+          {% if review.requires_update_confirmation %}<p data-confirmation-note>The checkbox confirms the proposed changes; it does not override errors in the extracted data.</p>{% endif %}
           {% else %}
           <strong>Check the extracted details before saving.</strong>
           <p>Review the flagged items below against the source PDF before saving to the database.</p>
@@ -485,11 +456,8 @@
         {% endif %}
 
         <section class="review-action-bar" aria-label="Review actions">
-          {% if review.can_save and review.has_existing_policy and not review.is_noop_match %}
-          <label class="update-confirmation" for="confirm-existing-update">
-            <input id="confirm-existing-update" type="checkbox" name="confirm_existing_update" value="1" required data-review-save-only>
-            I reviewed the differences and confirm updating the existing policy.
-          </label>
+          {% if review.has_existing_policy %}
+          <div data-update-confirmation>{% include "fragments/process_policies_confirmation.html" %}</div>
           {% endif %}
           <div class="review-action-buttons">
             {% if not review.review_state_token %}

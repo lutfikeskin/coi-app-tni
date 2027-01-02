@@ -29,12 +29,12 @@ from core.application.dto.extraction_review import (
 from core.application.errors import ApplicationValidationError, FieldError
 from core.application.policy_collection_edits import (
     COVERAGE_FIELDS,
-    COVERAGE_LIMIT_FIELDS,
     INTEREST_FIELDS,
     VEHICLE_FIELDS,
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
+from core.collection_compare import coverage_identity, coverage_record_from_row
 from policyextract._util.naic import is_blank_naic, resolve_naic_number
 from policyextract.ontology.registry import COVERAGE_REGISTRY
 from policyextract.validation import (
@@ -201,7 +201,9 @@ def vehicle_drafts_from_payload(items: Any) -> list[dict[str, str]]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        drafts.append({field: _str_cell(item.get(field)) for field in VEHICLE_FIELDS})
+        row = {field: _str_cell(item.get(field)) for field in VEHICLE_FIELDS}
+        row["type"] = _str_cell(item.get("type") or item.get("vehicle_type"))
+        drafts.append(row)
     return drafts
 
 
@@ -231,15 +233,15 @@ def coverage_drafts_from_payload(items: Any) -> list[dict[str, str]]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        limits = item.get("limits") if isinstance(item.get("limits"), dict) else {}
-        row = {field: "" for field in COVERAGE_FIELDS}
-        row["coverage_code"] = _str_cell(item.get("coverage_code"))
-        row["vehicle_vin"] = _str_cell(item.get("vehicle_vin"))
-        row["limit_descriptor"] = _str_cell(item.get("limit_descriptor"))
-        row["deductible"] = _str_cell(item.get("deductible"))
-        for field in COVERAGE_LIMIT_FIELDS:
-            row[field] = _str_cell(limits.get(field, item.get(field)))
-        drafts.append(row)
+        record = coverage_record_from_row(item)
+        for field, alias in (
+            ("per_person", "limit_per_person"),
+            ("per_accident", "limit_per_accident"),
+            ("per_occurrence", "limit_property_damage"),
+        ):
+            if record[field] is None:
+                record[field] = item.get(alias)
+        drafts.append({field: _str_cell(record[field]) for field in COVERAGE_FIELDS})
     return drafts
 
 
@@ -468,10 +470,33 @@ def apply_product_extension_overrides(
     """Merge flattened ``product_data``, existing ``product_extensions``, and review overrides."""
     merged = copy.deepcopy(dict(payload))
     combined = review_product_extensions(merged)
+    retroactive_date = "general_liability.retroactive_date"
+    if combined.get(retroactive_date):
+        combined[retroactive_date] = _html_date_field(combined[retroactive_date])[0]
     if isinstance(overrides, Mapping):
+        endorsements = overrides.get("general_liability.endorsements")
+        full_gl_form = isinstance(endorsements, Mapping) and all(
+            flag in endorsements for flag in _GL_ENDORSEMENT_FLAG_KEYS
+        )
         for key, value in overrides.items():
             if not isinstance(key, str) or "." not in key:
                 continue
+            # A full GL form posts even the blank controls and unchecked flags.
+            # Keep missing facts absent, while accepting clears of existing values.
+            if (
+                full_gl_form
+                and key.startswith("general_liability.")
+                and key not in combined
+                and value is None
+            ):
+                continue
+            if full_gl_form and key == "general_liability.endorsements":
+                prior = combined.get(key)
+                prior = prior if isinstance(prior, Mapping) else {}
+                supplied = {k: v for k, v in value.items() if prior.get(k) is not None or v}
+                if not supplied:
+                    continue
+                value = {**prior, **supplied}
             combined[key] = copy.deepcopy(value)
     if combined:
         merged["product_extensions"] = combined
@@ -486,13 +511,16 @@ def resolve_review_edits(
 ) -> dict[str, Any]:
     """Apply edits to one private copy, then derive summaries from coverage rows."""
     from core.application.policy_normalization import adapt_extraction_coverages
-    from core.collection_compare import coverage_identity
     from policyextract._util.vehicle import normalize_vin
 
     policy_overrides = normalize_policy_overrides(policy_overrides)
     if collections is not None:
         raise_collection_validation_error(collections)
     merged = apply_policy_overrides(payload, policy_overrides)
+    # The driver editor also accepts legacy rows with only a name.
+    for driver in merged.get("drivers") or []:
+        if isinstance(driver, dict) and not driver.get("full_name") and driver.get("name"):
+            driver["full_name"] = driver["name"]
     if (
         product_extension_overrides is not None
         or merged.get("product_data")
@@ -532,6 +560,13 @@ def resolve_review_edits(
                 source for source in payload.get(name, []) if key and identity(source) == key
             ]
             if len(originals) == 1:
+                if name == "coverages" and collections.coverage_drafts:
+                    # The editor posts the code, not these registry-derived labels.
+                    for field in ("family", "type", "display_name"):
+                        if field in originals[0]:
+                            row[field] = originals[0][field]
+                        else:
+                            row.pop(field, None)
                 for annotation in source_fields:
                     if annotation in originals[0]:
                         row.setdefault(annotation, copy.deepcopy(originals[0][annotation]))
@@ -1075,6 +1110,19 @@ def _diff_change_kind(old_display: str, new_display: str) -> str:
     return "changed"
 
 
+def _review_gl_fields(extensions: Mapping[str, Any]) -> dict[str, Any]:
+    """Use the editable GL fields, without exposing unrelated extraction metadata."""
+    values = {
+        name: extensions.get(f"general_liability.{name}")
+        for name in (*_GL_CHOICES, *_GL_TEXT_FIELDS, "deductible_or_sir_amount")
+    }
+    endorsements = extensions.get("general_liability.endorsements")
+    if isinstance(endorsements, Mapping):
+        for key in (*_GL_ENDORSEMENT_FLAG_KEYS, "form_numbers"):
+            values[key] = endorsements.get(key)
+    return values
+
+
 def build_diff_rows(
     preview: PolicyReviewPreview | None,
     *,
@@ -1148,6 +1196,26 @@ def build_diff_rows(
                 change_kind=kind,
             )
         )
+    # HistoryService compares projection columns and schedules. GL details
+    # live in the revision's product extensions instead.
+    before = _review_gl_fields(preview.diff_preview.get("current_product_extensions") or {})
+    after = _review_gl_fields((preview.prepared_candidate or {}).get("product_extensions") or {})
+    for key in sorted(before.keys() | after.keys()):
+        if before.get(key) == after.get(key):
+            continue
+        old_text = history_minimal_value(key, before.get(key))
+        new_text = history_minimal_value(key, after.get(key))
+        if old_text != new_text:
+            rows.append(
+                ExtractionReviewDiffRow(
+                    field=f"general_liability.{key}",
+                    label=f"General liability — {history_field_label(key)}",
+                    database_value=old_text,
+                    extracted_value=new_text,
+                    edited_value=new_text,
+                    change_kind=_diff_change_kind(old_text, new_text),
+                )
+            )
     return tuple(rows)
 
 

@@ -7,7 +7,7 @@
 
   // Controls that are only meaningful at save time; toggling them must not
   // mark a review dirty or trigger draft autosave.
-  var REVIEW_SAVE_ONLY_FIELDS = ['confirm_existing_update'];
+  var REVIEW_SAVE_ONLY_FIELDS = ['confirm_existing_update', 'reviewed_diff_token'];
 
   var SKIPPED_NAMES = {
     _csrf: true,
