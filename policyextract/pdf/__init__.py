@@ -12,6 +12,7 @@ from policyextract.pdf.sandbox import (
     SandboxedPdf,
     child_environment,
     read_pdf,
+    slice_pdf,
     validate_page_count,
 )
 
@@ -24,5 +25,6 @@ __all__ = [
     "SandboxedPdf",
     "child_environment",
     "read_pdf",
+    "slice_pdf",
     "validate_page_count",
 ]

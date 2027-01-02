@@ -146,6 +146,13 @@ SHARED_EXTENDED_VALIDATION_CODES = register_validation_codes(
         "PREMIUM_ANOMALY",
         "SCANNED_DOCUMENT_UNGROUNDED",
         "TRUNCATED_PACKET_REVIEW",
+        # Persisted findings must be readable before any product validator is imported.
+        "MISSING_GL_OCCURRENCE",
+        "MISSING_GL_AGGREGATE",
+        "CLAIMS_MADE_MISSING_RETRO_DATE",
+        "INVALID_GL_SUBLIMIT_ORDER",
+        "UNEXPECTED_VEHICLE_SCHEDULE",
+        "AMBIGUOUS_GL_TRIGGER",
     )
 )
 

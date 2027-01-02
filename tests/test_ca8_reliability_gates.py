@@ -541,6 +541,36 @@ def test_c3_scanned_pdf_with_pinned_product_runs_classifier_and_flags_ungrounded
     assert "UNGROUNDED_CRITICAL_FIELD" not in _finding_codes(dec_result)
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("Commercial Auto Endorsement issued 2026-03-01", "UNGROUNDED_CRITICAL_FIELD"),
+        ("x", "SCANNED_DOCUMENT_UNGROUNDED"),
+        ("1234567890123456789", "SCANNED_DOCUMENT_UNGROUNDED"),
+    ],
+)
+def test_endorsement_grounding_requires_native_evidence(text, reason):
+    endorsement = {
+        "parent_policy_number": "CA-ABSENT-532",
+        "effective_date": "2026-03-01",
+        "endorsement_type": "vehicle_add",
+        "changes_summary": "Adds unit",
+    }
+    provider = ReplayProvider({"endorsement_summary": [json.dumps(endorsement)]})
+    result = Extractor(provider).extract(
+        build_text_pdf([text]), product="commercial_auto", document_type="endorsement"
+    )
+    assert result.disposition == "REVIEW"
+    assert reason in _finding_codes(result)
+    grounding = result.payload["extraction_audit"]["field_grounding"]
+    assert grounding["text_available"] == (reason == "UNGROUNDED_CRITICAL_FIELD")
+    if grounding["text_available"]:
+        assert any(
+            entry["field"] == "endorsement.parent_policy_number" and entry["status"] == "not_found"
+            for entry in grounding["fields"]
+        )
+
+
 def test_pinned_product_with_native_declarations_hint_preserves_one_call_path():
     assert routing_needs_llm_classifier("commercial_auto", None, None, None) is True
     assert routing_needs_llm_classifier("commercial_auto", "declarations_page", None, None) is False
@@ -1084,6 +1114,93 @@ def test_invalid_vin_correction_only_relinks_unambiguous_coverage(other_vin, ref
         assert derive_system_review_disposition(validated).disposition == "PASS"
     elif expected and expected != "N/A":
         assert "BROKEN_VEHICLE_REFERENCE" in _finding_codes(validated)
+
+
+def test_duplicate_check_digit_corrections_never_claim_shared_coverage():
+    payload = _base_ca_payload(
+        vehicles=[{"vin": _BAD_CHECK_DIGIT_VIN, "year": 2022} for _ in range(2)]
+    )
+    payload["coverages"].append(
+        {
+            "coverage_code": "COMP",
+            "deductible": 500,
+            "limits": {},
+            "vehicle_vin": _BAD_CHECK_DIGIT_VIN,
+        }
+    )
+    targets = [
+        target
+        for target in eligible_verification_targets(payload, validate_commercial_auto(payload))
+        if target.code == "VIN_CHECK_DIGIT_MISMATCH"
+    ]
+    assert len(targets) == 2
+    response = [
+        {
+            "target_id": target.target_id,
+            "resolution": "CORRECTED",
+            "document_value": vin,
+            "page_number": 1,
+        }
+        for target, vin in zip(targets, (_VALID_VIN, "1HGCM82633A004352"), strict=True)
+    ]
+    result = parse_and_apply_targeted_verification(
+        json.dumps(response), payload, targets, page_count=1
+    )
+    assert result.accepted
+    assert result.payload["coverages"][1]["vehicle_vin"] == _BAD_CHECK_DIGIT_VIN
+
+
+@pytest.mark.parametrize("reported_vin", [_BAD_CHECK_DIGIT_VIN, _VALID_VIN])
+@pytest.mark.parametrize("coverage_first", [False, True])
+def test_simultaneous_vin_and_schedule_corrections_preserve_assignment(
+    reported_vin, coverage_first
+):
+    payload = _base_ca_payload(
+        vehicles=[
+            {"vin": _BAD_CHECK_DIGIT_VIN, "year": 2022},
+            {"vin": "1HGCM82633A004352", "year": 2021},
+        ]
+    )
+    coverage = {
+        "coverage_code": "COMP",
+        "limits": {},
+        "deductible": 500,
+        "vehicle_vin": _BAD_CHECK_DIGIT_VIN,
+    }
+    payload["coverages"].append({**coverage, "source_annotation": "schedule"})
+    targets = eligible_verification_targets(payload, validate_commercial_auto(payload))
+    assert [target.code for target in targets] == [
+        "VIN_CHECK_DIGIT_MISMATCH",
+        "COVERAGE_SOURCE_CHECK",
+    ]
+    response = [
+        {
+            "target_id": targets[0].target_id,
+            "resolution": "CORRECTED",
+            "document_value": _VALID_VIN,
+            "coverage_rows": None,
+            "page_number": 1,
+        },
+        {
+            "target_id": targets[1].target_id,
+            "resolution": "CORRECTED",
+            "document_value": None,
+            "coverage_rows": [{**coverage, "vehicle_vin": reported_vin, "deductible": 1000}],
+            "page_number": 1,
+        },
+    ]
+    if coverage_first:
+        response.reverse()
+    result = parse_and_apply_targeted_verification(
+        json.dumps(response), payload, targets, page_count=1
+    )
+    assert result.accepted
+    assert result.payload["vehicles"][0]["vin"] == _VALID_VIN
+    row = result.payload["coverages"][1]
+    assert row["vehicle_vin"] == _VALID_VIN
+    assert row["deductible"] == 1000
+    assert row["source_annotation"] == "schedule"
+    assert payload["coverages"][1]["vehicle_vin"] == _BAD_CHECK_DIGIT_VIN
 
 
 def test_singular_underlying_policy_excess_document_is_blocked_from_business_auto():

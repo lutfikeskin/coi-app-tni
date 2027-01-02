@@ -446,7 +446,7 @@ def test_app_pipeline_reads_through_the_application_reader_and_cache(monkeypatch
 
     document = object()
     assert pipeline._open_pdf(b"%PDF", document) is processor_cls.return_value
-    processor_cls.assert_called_once_with(b"%PDF", document=document)
+    processor_cls.assert_called_once_with(b"%PDF", document=document, config=pipeline._config)
     cache = pipeline._open_result_cache()
     assert cache is cache_cls.return_value
     pipeline._cache_get(cache, "h" * 64, "auto")

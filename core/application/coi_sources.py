@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 
 from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 
 from core import business_time
 from core.application.coi_coverage_overrides import CoiCoverageFormInput
+from core.application.coi_physical_damage import has_physical_damage_schedule
 from core.application.coi_slots import (
     SLOT_LABELS,
     SLOT_ORDER,
@@ -106,9 +108,9 @@ def _conflicting(policy, code, *columns):
 def _slot_labels(policy, data):
     """A None label means conflicting records. An empty label means no recorded amounts."""
     codes = [c.coverage_code for c in policy.coverages]
-    if data["gl_occurrence_limit"] and all(
-        codes.count(code) == 1 for code in set(codes) if code and code.startswith("GL_")
-    ):
+    gl_codes = [code for code in codes if code and code.startswith("GL_")]
+    duplicate_gl = len(gl_codes) != len(set(gl_codes))
+    if data["gl_occurrence_limit"] or duplicate_gl:
         unattached_med_pay = {
             c.per_person
             for c in policy.coverages
@@ -116,7 +118,7 @@ def _slot_labels(policy, data):
             and c.per_person is not None
             and not _is_vehicle_scoped_coverage(coverage_to_dict(c))
         }
-        conflict = data["gl_med_exp_limit"] and len(unattached_med_pay) > 1
+        conflict = duplicate_gl or (data["gl_med_exp_limit"] and len(unattached_med_pay) > 1)
         label = " / ".join(
             filter(None, (data["gl_occurrence_limit"], data["gl_general_aggregate"]))
         )
@@ -134,9 +136,12 @@ def _slot_labels(policy, data):
             for code in ("CARGO_LEGAL_LIAB", "CARGO_REEFER")
         )
         yield "cargo", None if conflict else data["cargo_limit"]
-    if any(code in {"COMP", "COLL", "APD"} for code in codes):
+    if has_physical_damage_schedule(policy):
         yield "physical_damage", "Vehicle schedule"
-    if data["non_trucking_liability_limit"] and sum(c in NON_TRUCKING_CODES for c in codes) == 1:
+    ntl_count = sum(c in NON_TRUCKING_CODES for c in codes)
+    if ntl_count > 1:
+        yield "ntl", None
+    elif ntl_count == 1 and data["non_trucking_liability_limit"]:
         yield "ntl", data["non_trucking_liability_limit"]
     policy_type = normalized(getattr(policy, "policy_type", ""))
     if policy_type in {"umbrella", "excess", "excess_liability"}:
@@ -188,6 +193,14 @@ def _recorded_limits(policy, data, specs):
     return " / ".join(filter(None, limits.values()))
 
 
+def _same_insured(left, right):
+    return insured_key(left.insured_name) == insured_key(right.insured_name) and not (
+        left.business_name
+        and right.business_name
+        and insured_key(left.business_name) != insured_key(right.business_name)
+    )
+
+
 def customer_policies(portfolio, customer_id, tenant_id):
     """Return a safe starting policy, or choices when any anchor would guess a line."""
     today = business_time.today()
@@ -196,7 +209,7 @@ def customer_policies(portfolio, customer_id, tenant_id):
         for p in _scope(portfolio, tenant_id, Policy.customer_id == customer_id)
         if evaluate_policy_coi_eligibility(p, today).active
     ]
-    if len(active) <= 1:
+    if len(active) <= 1 or any(not _same_insured(a, b) for a, b in combinations(active, 2)):
         return active
     lines = {}
     for policy in active:
@@ -231,13 +244,7 @@ def source_options(portfolio, primary):
     for policy in policies:
         status = evaluate_policy_coi_eligibility(policy, today)
         reason = status.reason
-        same_insured = insured_key(policy.insured_name) == insured_key(
-            primary.insured_name
-        ) and not (
-            policy.business_name
-            and primary.business_name
-            and insured_key(policy.business_name) != insured_key(primary.business_name)
-        )
+        same_insured = _same_insured(policy, primary)
         if same_insured and (
             normalized(policy.policy_type) == "general_liability"
             or any(
@@ -316,7 +323,9 @@ def resolve_coverage(portfolio, primary, coverage, coi_type):
     lienholder = coi_type == "Lienholder"
     if coverage is None:
         sources = choices.defaults(primary, lienholder=lienholder)
-        coverage = CoiCoverageFormInput(slot_sources={k: s.key for k, s in sources.items()})
+        coverage = CoiCoverageFormInput(
+            slot_sources={k: s.key for k, s in sources.items()}, slot_mode=True
+        )
     else:
         sources = choices.resolve(coverage.source_keys)
     # Legacy forms express selection with booleans.
@@ -325,6 +334,7 @@ def resolve_coverage(portfolio, primary, coverage, coi_type):
         ("auto", coverage.has_auto_liability),
         ("cargo", coverage.has_cargo and not lienholder),
         ("physical_damage", coverage.include_physical_damage or lienholder),
+        ("ntl", not coverage.slot_mode and coverage.has_non_trucking_liability is not False),
     ):
         if not enabled or slot in sources:
             continue
@@ -420,7 +430,7 @@ def apply_sources(primary, sources, vehicles, payload, coverage):
             raise ApplicationValidationError(
                 "Keep the recorded insured and insurer identity when combining policies."
             )
-    if coverage.slot_mode and "ntl" not in sources and payload["non_trucking_liability_limit"]:
+    if "ntl" not in sources:
         payload["has_non_trucking_liability"] = False
     lines = {}
     versions = {}

@@ -76,6 +76,17 @@ def schema_matches_head(engine) -> bool:
     table_names = set(inspector.get_table_names())
     if not all(table in table_names for table in ENTERPRISE_TABLES):
         return False
+    if "agent_actions" in table_names:
+        if "bitrix_bot_cards" not in table_names:
+            return False
+        unique_keys = list(inspector.get_unique_constraints("agent_actions"))
+        unique_keys.extend(
+            index
+            for index in inspector.get_indexes("agent_actions")
+            if index["unique"] and index.get("dialect_options", {}).get("sqlite_where") is None
+        )
+        if not any(key["column_names"] == ["tenant_id", "id"] for key in unique_keys):
+            return False
     return revision_provenance_complete(inspector)
 
 

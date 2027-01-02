@@ -2122,6 +2122,7 @@ def _init_sqlite_engine(sqlite_db_name: str):
                 ("uq_policy_terms_tenant_id", "policy_terms"),
                 ("uq_parties_tenant_id", "parties"),
                 ("uq_accounts_tenant_id", "accounts"),
+                ("uq_agent_actions_tenant_id", "agent_actions"),
             ):
                 if table_name in existing_tables:
                     connection.exec_driver_sql(

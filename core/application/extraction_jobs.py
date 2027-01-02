@@ -77,6 +77,7 @@ from core.application.extraction_review import (
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
     raise_collection_validation_error,
+    review_product_extensions,
     sanitize_extraction_payload,
     vehicle_drafts_from_payload,
 )
@@ -165,8 +166,11 @@ REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE = "storage.review_draft_unavailable"
 _NULLISH_POLICY_NUMBER_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
 _NULLISH_INSURED_NAME_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NAN", "-"})
 _POLICY_FIELD_PATH_RE = re.compile(r"^(?:policy|coi_summary\.policies\[\d+\])\.([a-z0-9_]+)$")
-_VEHICLE_FIELD_PATH_RE = re.compile(r"^vehicles\[\d+\](?:\..+)?$")
-_COVERAGE_FIELD_PATH_RE = re.compile(r"^coverages\[\d+\](?:\..+)?$")
+_VEHICLE_FIELD_PATH_RE = re.compile(r"^vehicles(?:\[\d+\](?:\..+)?)?$")
+_COVERAGE_FIELD_PATH_RE = re.compile(r"^coverages(?:\[\d+\](?:\..+)?)?$")
+_PRODUCT_DATA_FIELD_PATH_RE = re.compile(
+    r"^(?:product_data|product_extensions)\.([a-z0-9_]+\.[a-z0-9_]+)$"
+)
 _PRIORITY_TO_DISPOSITION = {1: "PASS", 2: "REVIEW", 3: "BLOCK"}
 _MAX_REJECTED_COVERAGES_DISPLAY = 40
 _INVALID_NAIC_MESSAGE = "NAIC number must be a five-digit code."
@@ -529,6 +533,7 @@ def _source_finding_repaired_by_edits(
     has_product_profile: bool,
     has_fallback_profile: bool,
     edited_policy_fields: set[str],
+    edited_extension_fields: set[str],
     vehicles_edited: bool,
     coverages_edited: bool,
     hydrated_policy: Mapping[str, object],
@@ -557,6 +562,15 @@ def _source_finding_repaired_by_edits(
         if not has_product_profile:
             return False
         return field_name in edited_policy_fields
+
+    if extension := _PRODUCT_DATA_FIELD_PATH_RE.fullmatch(path):
+        return has_product_profile and (
+            extension.group(1) in edited_extension_fields
+            or (
+                finding.code == "CLAIMS_MADE_MISSING_RETRO_DATE"
+                and "general_liability.coverage_trigger" in edited_extension_fields
+            )
+        )
 
     if _VEHICLE_FIELD_PATH_RE.fullmatch(path):
         if finding.code == "DUPLICATE_VIN":
@@ -627,6 +641,13 @@ def _merge_hydrated_system_review(
         if _comparable_policy_value(source_policy, key)
         != _comparable_policy_value(hydrated_policy, key)
     }
+    source_extensions = review_product_extensions(source_payload)
+    hydrated_extensions = review_product_extensions(hydrated_payload)
+    edited_extension_fields = {
+        key
+        for key in source_extensions.keys() | hydrated_extensions.keys()
+        if source_extensions.get(key) != hydrated_extensions.get(key)
+    }
     vehicles_edited = vehicle_drafts_from_payload(
         source_payload.get("vehicles")
     ) != vehicle_drafts_from_payload(hydrated_payload.get("vehicles"))
@@ -646,6 +667,7 @@ def _merge_hydrated_system_review(
             has_product_profile=has_product_profile,
             has_fallback_profile=has_fallback_profile,
             edited_policy_fields=edited_policy_fields,
+            edited_extension_fields=edited_extension_fields,
             vehicles_edited=vehicles_edited,
             coverages_edited=coverages_edited,
             hydrated_policy=hydrated_policy,

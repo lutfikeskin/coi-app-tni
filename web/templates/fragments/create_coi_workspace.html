@@ -23,7 +23,7 @@
 
   {% if coi.customer_choices %}
   <div class="form-notice notice-warning">
-    <p>Multiple active policies cover the same line. Choose a starting policy.</p>
+    <p>Choose a starting policy for the named insured and coverage you need.</p>
     {% for policy_id, label in coi.customer_choices %}
     <p><a href="/coi/create?policy_id={{ policy_id }}">{{ label }}</a></p>
     {% endfor %}

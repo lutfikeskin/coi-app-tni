@@ -4,7 +4,8 @@ pypdf runs in this process's memory and CPU. A compressed or crafted PDF can
 make one page's text decode for minutes or grow without bound, tying up an
 extraction worker (or, inline, the web process). :func:`read_pdf` parses the
 document once, in ``_sandbox_child.py``, and returns plain data: page count,
-per-page text and size, and bounded metadata.
+per-page text and size, and bounded metadata. :func:`slice_pdf` writes and
+recounts a bounded selection in a separate child with the same limits.
 
 The child is started with ``subprocess`` (``sys.executable -I -B`` and the
 child's file path), not ``multiprocessing``: Celery prefork workers are daemonic
@@ -49,6 +50,7 @@ __all__ = [
     "SandboxedPdf",
     "child_environment",
     "read_pdf",
+    "slice_pdf",
     "validate_page_count",
 ]
 
@@ -110,6 +112,90 @@ def _refuse(reason: str, *, byte_count: int, started: float) -> UnsafePdfError:
     return UnsafePdfError(UNSAFE_PDF_MESSAGE)
 
 
+def _run_child(
+    content: bytes,
+    options: dict,
+    *,
+    timeout_seconds: int,
+    max_memory_mb: int,
+    child_env: Mapping[str, str] | None,
+    child_script: Path | None,
+) -> tuple[dict, bytes]:
+    """Read a JSON header and, for slicing only, a bounded binary PDF body."""
+    payload = bytes(content)
+    options.update(cpu_seconds=timeout_seconds, memory_bytes=max_memory_mb * 1024 * 1024)
+    script = child_script if child_script is not None else _CHILD_SCRIPT
+    env = dict(child_env) if child_env is not None else child_environment({})
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", "-B", str(script), json.dumps(options)],
+            input=payload,
+            capture_output=True,
+            timeout=timeout_seconds,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise _refuse("deadline", byte_count=len(payload), started=started) from None
+    if completed.returncode != 0:
+        # Killed by RLIMIT_CPU (SIGXCPU) or the OOM killer, out of memory or
+        # recursion, or crashed. stderr is discarded: it can quote the PDF.
+        raise _refuse(
+            f"exit_{completed.returncode}", byte_count=len(payload), started=started
+        ) from None
+    try:
+        header, _, output = completed.stdout.partition(b"\n")
+        result = json.loads(header)
+    except ValueError:
+        raise _refuse("bad_output", byte_count=len(payload), started=started) from None
+    status = result.get("status") if isinstance(result, dict) else None
+    if status == "unparseable":
+        raise UnsupportedMediaError("The PDF could not be parsed.")
+    if status == "encrypted":
+        raise UnsupportedMediaError("Encrypted PDFs are not accepted.")
+    if status != "ok":
+        reason = (
+            status
+            if status in ("resource_limit", "invalid_selection", "count_mismatch")
+            else "bad_output"
+        )
+        raise _refuse(reason, byte_count=len(payload), started=started)
+    if "page_indices" in options:
+        count = result.get("page_count")
+        if (
+            type(count) is not int
+            or count != len(options["page_indices"])
+            or count < 1
+            or not output.startswith(b"%PDF-")
+            or len(output) > options["max_file_bytes"]
+        ):
+            raise _refuse("invalid_slice", byte_count=len(payload), started=started)
+    return result, output
+
+
+def slice_pdf(
+    content: bytes,
+    page_indices: list[int],
+    *,
+    max_file_bytes: int = _DEFAULTS.max_file_bytes,
+    timeout_seconds: int = _DEFAULTS.pdf_sandbox_timeout_seconds,
+    max_memory_mb: int = _DEFAULTS.pdf_sandbox_max_memory_mb,
+    child_env: Mapping[str, str] | None = None,
+    _child_script: Path | None = None,
+) -> tuple[bytes, int]:
+    """Write selected pages and verify the resulting PDF in the sandbox."""
+    result, output = _run_child(
+        content,
+        {"page_indices": page_indices, "max_file_bytes": max_file_bytes},
+        timeout_seconds=timeout_seconds,
+        max_memory_mb=max_memory_mb,
+        child_env=child_env,
+        child_script=_child_script,
+    )
+    return output, result["page_count"]
+
+
 def read_pdf(
     content: bytes,
     *,
@@ -133,45 +219,14 @@ def read_pdf(
 
     ``_child_script`` replaces the child program; it exists for the host's tests.
     """
-    payload = bytes(content)
-    options = {
-        "max_pages": max_pages,
-        "text_pages": text_pages,
-        "page_chars": int(page_char_budget),
-        "cpu_seconds": timeout_seconds,
-        "memory_bytes": max_memory_mb * 1024 * 1024,
-    }
-    script = _child_script if _child_script is not None else _CHILD_SCRIPT
-    env = dict(child_env) if child_env is not None else child_environment({})
-    started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-I", "-B", str(script), json.dumps(options)],
-            input=payload,
-            capture_output=True,
-            timeout=timeout_seconds,
-            env=env,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise _refuse("deadline", byte_count=len(payload), started=started) from None
-    if completed.returncode != 0:
-        # Killed by RLIMIT_CPU (SIGXCPU) or the OOM killer, out of memory or
-        # recursion, or crashed. stderr is discarded: it can quote the PDF.
-        raise _refuse(
-            f"exit_{completed.returncode}", byte_count=len(payload), started=started
-        ) from None
-    try:
-        result = json.loads(completed.stdout)
-    except ValueError:
-        raise _refuse("bad_output", byte_count=len(payload), started=started) from None
-    status = result.get("status") if isinstance(result, dict) else None
-    if status == "unparseable":
-        raise UnsupportedMediaError("The PDF could not be parsed.")
-    if status == "encrypted":
-        raise UnsupportedMediaError("Encrypted PDFs are not accepted.")
-    if status != "ok":
-        raise _refuse(str(status)[:32], byte_count=len(payload), started=started)
+    result, _ = _run_child(
+        content,
+        {"max_pages": max_pages, "text_pages": text_pages, "page_chars": int(page_char_budget)},
+        timeout_seconds=timeout_seconds,
+        max_memory_mb=max_memory_mb,
+        child_env=child_env,
+        child_script=_child_script,
+    )
     page_count = int(result.get("page_count") or 0)
     if max_pages is not None:
         validate_page_count(page_count, max_pages=max_pages)

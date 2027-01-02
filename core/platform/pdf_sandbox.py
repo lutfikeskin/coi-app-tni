@@ -36,7 +36,7 @@ from dataclasses import dataclass
 # Installs the loguru sinks and the bridge that the library's refusal line goes through.
 import core.logger  # noqa: F401
 from core.application.errors import ApplicationError, UnsupportedMediaError
-from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
+from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, DEFAULT_MAX_PDF_PAGES
 from policyextract import errors as library_errors
 from policyextract.pdf import sandbox as _library_sandbox
 from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, child_environment
@@ -47,6 +47,7 @@ __all__ = [
     "PdfSandboxLimits",
     "UnsafePdfError",
     "read_pdf",
+    "slice_pdf",
 ]
 
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -140,4 +141,28 @@ def read_pdf(
         refused = exc
     # Raised outside the except block, so the application error carries no chained
     # library error, as the errors raised here before the move did not.
+    raise _application_error(refused)
+
+
+def slice_pdf(
+    content: bytes,
+    page_indices: list[int],
+    *,
+    max_file_bytes: int = DEFAULT_MAX_PDF_BYTES,
+    limits: PdfSandboxLimits | None = None,
+) -> tuple[bytes, int]:
+    """Use the same host limits, child environment and error mapping as read_pdf."""
+    limits = limits or PdfSandboxLimits.from_env()
+    try:
+        return _library_sandbox.slice_pdf(
+            content,
+            page_indices,
+            max_file_bytes=max_file_bytes,
+            timeout_seconds=limits.timeout_seconds,
+            max_memory_mb=limits.max_memory_mb,
+            child_env=_child_env(),
+            _child_script=_CHILD_SCRIPT,
+        )
+    except library_errors.UnsupportedMediaError as exc:
+        refused = exc
     raise _application_error(refused)

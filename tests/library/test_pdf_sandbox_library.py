@@ -238,6 +238,25 @@ def test_library_reads_a_text_pdf_like_pypdf_in_process() -> None:
     assert len(processor.get_dimensions()) == 1
 
 
+def test_isolated_slice_recounts_written_pages_and_refuses_mismatches(tmp_path: Path) -> None:
+    pdf = _blank_pdf(11)
+    sliced, count = sandbox.slice_pdf(pdf, [1, 10])
+    assert count == read_pdf(sliced).page_count == 2
+    script = _fake_child(
+        tmp_path,
+        f"""
+        import importlib.util, pypdf
+        spec = importlib.util.spec_from_file_location("child", {str(CHILD)!r})
+        child = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(child)
+        pypdf.PdfWriter.add_page = lambda self, page: None
+        sys.exit(child.main())
+        """,
+    )
+    with pytest.raises(errors.UnsafePdfError):
+        sandbox.slice_pdf(pdf, [1, 10], _child_script=script)
+
+
 def test_a_large_character_map_is_parsed_once_for_the_whole_document(tmp_path: Path) -> None:
     # pypdf parses every font's /ToUnicode map again on every page. Four fonts on three
     # pages were 12 parses; two of the fonts have equal maps, so three are needed.

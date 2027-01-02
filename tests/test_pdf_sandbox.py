@@ -130,6 +130,14 @@ def test_processor_reads_once_and_uses_a_document_it_is_given(monkeypatch):
     assert text.startswith("x" * 150_000 + "\n\n")
 
 
+def test_host_slice_maps_child_failure_to_unsafe_pdf(tmp_path, monkeypatch):
+    pdf = _text_pdf(["first", "second"])
+    processor = PdfProcessor(pdf, document=read_pdf(pdf))
+    _fake_child(tmp_path, monkeypatch, "sys.exit(3)")
+    with pytest.raises(UnsafePdfError, match="could not be read safely"):
+        processor.create_slice([1], strict=True)
+
+
 def test_unreadable_encrypted_and_long_pdfs_are_refused_as_before():
     with pytest.raises(UnsupportedMediaError, match="could not be parsed") as unparsed:
         read_pdf(b"%PDF-1.7 not really a pdf")

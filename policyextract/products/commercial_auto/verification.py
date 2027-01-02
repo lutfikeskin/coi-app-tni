@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -355,39 +356,35 @@ def build_targeted_verification_request(
     )
 
 
-def _set_value(payload: dict, field_path: str, value: str, *, original: dict) -> None:
+def _vehicle_links(original: dict, candidate: dict) -> tuple[set[str], dict[str, str]]:
+    """Resolve references once, after every scalar correction, independent of response order."""
+    before = [
+        vin_for_storage(row.get("vin"))
+        for row in original.get("vehicles") or ()
+        if isinstance(row, Mapping)
+    ]
+    after = [
+        normalize_vin(row.get("vin"))
+        for row in candidate.get("vehicles") or ()
+        if isinstance(row, Mapping)
+    ]
+    old_counts, new_counts = Counter(before), Counter(after)
+    allowed = {
+        vin for vin, count in new_counts.items() if vin and count == 1 and old_counts[vin] <= 1
+    }
+    # A repeated source never becomes unique by fixing one of the duplicates.
+    remap = {
+        old: new
+        for old, new in zip(before, after, strict=True)
+        if old and old_counts[old] == 1 and new in allowed and old != new and not old_counts[new]
+    }
+    return allowed, remap
+
+
+def _set_value(payload: dict, field_path: str, value: str) -> None:
     vin_match = _VIN_PATH.fullmatch(field_path)
     if vin_match:
-        vehicles = payload["vehicles"]
-        index = int(vin_match.group("index"))
-        old_vin = vehicles[index].get("vin")
-        # Check malformed text against the original schedule. Correcting one of
-        # two identical truncated VINs must not make the other a unique match.
-        valid_source = normalize_vin(old_vin) is not None
-        vin_key = normalize_vin if valid_source else vin_for_storage
-        source_vehicles = vehicles if valid_source else original["vehicles"]
-        old_key = vin_key(old_vin)
-        new_norm = normalize_vin(value)
-        new_vin_already_present = new_norm is not None and any(
-            row_idx != index
-            and isinstance(row, Mapping)
-            and normalize_vin(row.get("vin")) == new_norm
-            for row_idx, row in enumerate(vehicles)
-        )
-        vehicles[index]["vin"] = new_norm if new_norm is not None else value
-        if (
-            old_key is not None
-            and new_norm is not None
-            and old_key != new_norm
-            and not new_vin_already_present
-            and not any(
-                row_idx != index and isinstance(row, Mapping) and vin_key(row.get("vin")) == old_key
-                for row_idx, row in enumerate(source_vehicles)
-            )
-        ):
-            for coverage in payload.get("coverages") or ():
-                if isinstance(coverage, dict) and vin_key(coverage.get("vehicle_vin")) == old_key:
-                    coverage["vehicle_vin"] = new_norm
+        payload["vehicles"][int(vin_match.group("index"))]["vin"] = normalize_vin(value)
         return
     if field_path == "policy.naic_number":
         payload["policy"]["naic_number"] = value
@@ -423,12 +420,18 @@ def _valid_page(page_number: Any, page_count: int) -> bool:
     )
 
 
-def _verified_coverage_rows(target: VerificationTarget, rows: Any) -> list[dict]:
+def _verified_coverage_rows(
+    target: VerificationTarget, rows: Any, *, vins: set[str], remap: dict[str, str]
+) -> list[dict]:
     """Validate a source replacement before any part of it reaches the payload."""
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError("coverage replacement must be a list")
     allowed = target.current_value["allowed_codes"]
-    vins = {normalize_vin(v) for v in target.current_value["vehicle_vins"]} - {None}
+
+    def resolved_vin(row):
+        key = vin_for_storage(row.get("vehicle_vin"))
+        return remap.get(key, key)
+
     accepted = []
     identities = {}
     for source in normalize_extracted_coverages(rows):
@@ -448,15 +451,14 @@ def _verified_coverage_rows(target: VerificationTarget, rows: Any) -> list[dict]
         limits = row.get("limits") or {}
         row["limits"] = {key: parse_ingestion_amount(value) for key, value in limits.items()}
         row["deductible"] = parse_ingestion_amount(row.get("deductible"))
-        vin = normalize_vin(row.get("vehicle_vin"))
+        vin = resolved_vin(row)
         if row.get("vehicle_vin") and (vin is None or vin not in vins):
             raise ValueError("vehicle outside target")
         baseline = next(
             (
                 r
                 for r in target.current_value["rows"]
-                if (r.get("coverage_code"), normalize_vin(r.get("vehicle_vin")))
-                == (row["coverage_code"], vin)
+                if (r.get("coverage_code"), resolved_vin(r)) == (row["coverage_code"], vin)
             ),
             {},
         )
@@ -526,14 +528,11 @@ def parse_and_apply_targeted_verification(
             if not _valid_page(page_number, page_count):
                 return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
             if target.code == "COVERAGE_SOURCE_CHECK":
-                try:
-                    if document_value is not None:
-                        raise ValueError("unexpected scalar correction")
-                    document_value = _verified_coverage_rows(target, row.get("coverage_rows"))
-                except (ValueError, TypeError, AttributeError):
+                if document_value is not None:
                     return VerificationApplication(
                         copy.deepcopy(original), False, "unusable_output"
                     )
+                document_value = row.get("coverage_rows")
             elif (
                 not _valid_document_value(target, document_value)
                 or row.get("coverage_rows") is not None
@@ -549,6 +548,19 @@ def parse_and_apply_targeted_verification(
         return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
 
     candidate = copy.deepcopy(original)
+    try:
+        for target, resolution, document_value, _ in normalized_rows:
+            if resolution == "CORRECTED" and target.code != "COVERAGE_SOURCE_CHECK":
+                _set_value(candidate, target.field_path, document_value)
+        vins, remap = _vehicle_links(original, candidate)
+        for coverage in candidate.get("coverages") or ():
+            if isinstance(coverage, dict):
+                key = vin_for_storage(coverage.get("vehicle_vin"))
+                if key in remap:
+                    coverage["vehicle_vin"] = remap[key]
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
+
     corrections: list[dict[str, Any]] = []
     target_results: list[dict[str, Any]] = []
     corrected_count = unchanged_count = unresolved_count = 0
@@ -566,10 +578,13 @@ def parse_and_apply_targeted_verification(
         if resolution == "CORRECTED":
             try:
                 if target.code == "COVERAGE_SOURCE_CHECK":
+                    replacement = _verified_coverage_rows(
+                        target, document_value, vins=vins, remap=remap
+                    )
                     allowed = target.current_value["allowed_codes"]
                     candidate["coverages"] = [
                         r for r in candidate["coverages"] if r.get("coverage_code") not in allowed
-                    ] + document_value
+                    ] + replacement
                     candidate.setdefault("policy", {}).update(
                         derive_policy_limit_display(candidate["coverages"])
                     )
@@ -578,9 +593,7 @@ def parse_and_apply_targeted_verification(
                     ):
                         if rejection.get("coverage_code") in allowed:
                             rejection["resolved_by_verification"] = True
-                else:
-                    _set_value(candidate, target.field_path, document_value, original=original)
-            except (KeyError, IndexError, TypeError, ValueError):
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError):
                 return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
             corrections.append(
                 {
