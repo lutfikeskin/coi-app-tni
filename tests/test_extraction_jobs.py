@@ -2665,6 +2665,65 @@ def test_hydrated_review_preserves_unaddressed_source_findings_and_clears_repair
         assert repaired_naic.system_reason_codes == ("PRODUCT_MISMATCH",)
 
 
+@pytest.mark.parametrize(
+    ("initial_trigger", "edit", "reason"),
+    [
+        ("unknown", {"coverage_trigger": "occurrence"}, "AMBIGUOUS_GL_TRIGGER"),
+        ("claims_made", {"coverage_trigger": "occurrence"}, "CLAIMS_MADE_MISSING_RETRO_DATE"),
+        ("claims_made", {"retroactive_date": "2025-01-01"}, "CLAIMS_MADE_MISSING_RETRO_DATE"),
+    ],
+)
+def test_gl_review_clears_only_revalidated_collection_and_detail_edits(
+    tmp_path, initial_trigger, edit, reason
+):
+    from policyextract.products.general_liability.validators import validate_general_liability
+    from policyextract.validation import build_validation_metadata
+
+    engine = init_db(str(tmp_path / "gl-edits.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="gl-edits")
+    payload = _saveable_payload()
+    payload["document_type"] = "declarations_page"
+    payload["classification"] = {
+        "policy_type": "general_liability",
+        "document_type": "declarations_page",
+    }
+    payload["policy"].update(payload["classification"])
+    payload["product_data"] = {"general_liability": {"coverage_trigger": initial_trigger}}
+    payload["vehicles"] = [{"vin": "1HGCM82633A004352"}]
+    payload["coverages"] = [
+        {
+            "coverage_code": "GL_OCCURRENCE",
+            "family": "general_liability",
+            "limit_structure": "per_occurrence",
+            "limits": {"per_occurrence": 1000000},
+        }
+    ]
+    payload["validation"] = build_validation_metadata(validate_general_liability(payload))
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        original = service.get_review_for_job(job_uuid)
+        assert {reason, "MISSING_GL_AGGREGATE", "UNEXPECTED_VEHICLE_SCHEDULE"} <= set(
+            original.system_reason_codes
+        )
+        repaired_rows = service.get_review_for_job(
+            job_uuid,
+            submitted_collections=ReviewCollectionOverrides(
+                vehicles=[],
+                coverages=[
+                    {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1000000}},
+                    {"coverage_code": "GL_AGGREGATE", "limits": {"aggregate": 2000000}},
+                ],
+            ),
+            submitted_product_extensions={
+                f"general_liability.{key}": value for key, value in edit.items()
+            },
+        )
+        assert repaired_rows.system_reason_codes == ()
+        assert repaired_rows.system_review_disposition == "PASS"
+
+
 def test_save_review_rejects_missing_required_fields_before_db_write(tmp_path):
     engine = init_db(str(tmp_path / "required-save-fields.db"))
     store = InMemoryArtifactStore()

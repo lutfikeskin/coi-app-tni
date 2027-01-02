@@ -23,6 +23,16 @@ def test_schema_matches_head_on_init_db(tmp_path):
         engine.dispose()
 
 
+def test_schema_matches_head_requires_bot_cards(tmp_path):
+    engine = init_db(str(tmp_path / "missing-cards.db"))
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE bitrix_bot_cards")
+        assert not schema_matches_head(engine)
+    finally:
+        engine.dispose()
+
+
 def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
     db_path = tmp_path / "stamp.db"
     engine = init_db(str(db_path))

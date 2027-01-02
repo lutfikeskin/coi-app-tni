@@ -4,7 +4,7 @@ Run as ``python -I -B _sandbox_child.py '<json options>'`` with the PDF on stdin
 started by file path so it runs the same from a source checkout and from an
 installed wheel (``-I`` ignores ``PYTHONPATH`` and the working directory, so
 ``-m`` would only work once the package is installed). It writes one JSON
-object to stdout and imports only the standard library and pypdf: never
+header to stdout, followed by the PDF bytes for a slice. It imports only the standard library and pypdf: never
 library or application code, settings or secrets.
 
 Statuses: ``ok`` (page count, and page text and size unless the page cap was
@@ -132,6 +132,36 @@ def _page(reader, index: int, page_chars: int) -> dict:
     return {"text": text[:page_chars], "width": width, "height": height}
 
 
+class _BoundedPdf(io.BytesIO):
+    """Stop the writer before it can buffer or emit an oversized slice."""
+
+    def __init__(self, limit: int):
+        super().__init__()
+        self.limit = limit
+
+    def write(self, data: bytes) -> int:
+        if self.tell() + len(data) > self.limit:
+            raise OverflowError("PDF slice exceeds byte limit")
+        return super().write(data)
+
+
+def _slice(reader, indices: list[int], max_file_bytes: int) -> dict:
+    import pypdf
+
+    if not indices or any(type(i) is not int or not 0 <= i < len(reader.pages) for i in indices):
+        return {"status": "invalid_selection"}
+    writer = pypdf.PdfWriter()
+    for index in indices:
+        writer.add_page(reader.pages[index])
+    output = _BoundedPdf(max_file_bytes)
+    writer.write(output)
+    output.seek(0)
+    count = len(pypdf.PdfReader(output).pages)
+    if count != len(indices):
+        return {"status": "count_mismatch"}
+    return {"status": "ok", "page_count": count, "slice": output.getvalue()}
+
+
 def read(content: bytes, options: dict) -> dict:
     import pypdf
 
@@ -144,6 +174,8 @@ def read(content: bytes, options: dict) -> dict:
         raise
     except Exception:
         return {"status": "unparseable"}
+    if "page_indices" in options:
+        return _slice(reader, options["page_indices"], options["max_file_bytes"])
     result: dict = {"status": "ok", "page_count": page_count, "pages": [], "metadata": {}}
     max_pages = options.get("max_pages")
     if page_count < 1 or (max_pages is not None and page_count > int(max_pages)):
@@ -168,10 +200,12 @@ def main() -> int:
     try:
         _or_default(_parse_character_maps_once, None)
         result = read(content, options)
-    except (MemoryError, RecursionError):
+    except (MemoryError, RecursionError, OverflowError):
         sys.stdout.write('{"status": "resource_limit"}')
         return EXIT_RESOURCE_LIMIT
-    sys.stdout.write(json.dumps(result))
+    output = result.pop("slice", b"")
+    sys.stdout.buffer.write(json.dumps(result).encode("ascii") + b"\n")
+    sys.stdout.buffer.write(output)
     return 0
 
 

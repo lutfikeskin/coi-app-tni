@@ -17,20 +17,36 @@ class PhysicalDamageSelection:
     scheduled: bool = False
 
 
+def _schedule_rows(policy):
+    """Prefer explicit Comp/Collision per vehicle, falling back to a combined APD deductible."""
+    coverages = getattr(policy, "coverages", None) or ()
+    vehicles = getattr(policy, "vehicles", None) or ()
+    sole_id = vehicles[0].id if len(vehicles) == 1 else None
+    specific = set()
+    for row in coverages:
+        if row.coverage_code in {"COMP", "COLL"}:
+            vehicle_id = sole_id if row.vehicle_id is None else row.vehicle_id
+            specific.add(vehicle_id)
+            yield vehicle_id, row
+    for row in coverages:
+        if row.coverage_code == "APD":
+            vehicle_id = sole_id if row.vehicle_id is None else row.vehicle_id
+            if vehicle_id not in specific and row.deductible is not None:
+                yield vehicle_id, row
+
+
+def has_physical_damage_schedule(policy) -> bool:
+    vehicle_ids = {v.id for v in policy.vehicles if v.id is not None}
+    return any(
+        vehicle_id in vehicle_ids and row.deductible is not None
+        for vehicle_id, row in _schedule_rows(policy)
+    )
+
+
 def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
     """Use the policy's own vehicle foreign keys. Never take the first matching row."""
-    coverages = getattr(policy, "coverages", None) or ()
-    rows = [row for row in coverages if row.coverage_code in {"COMP", "COLL"}]
+    rows = list(_schedule_rows(policy))
     policy_vehicles = getattr(policy, "vehicles", None) or ()
-    # On a one-vehicle policy an unassigned row can only mean that vehicle.
-    sole_id = policy_vehicles[0].id if len(policy_vehicles) == 1 else None
-    if sole_id is None and any(
-        row.coverage_code == "APD" and row.vehicle_id is None for row in coverages
-    ):
-        return PhysicalDamageSelection(
-            issue="Assign each physical damage row to a vehicle in the policy before issuing a certificate.",
-            scheduled=True,
-        )
     if not rows:
         # Preserve explicit manual entry for policies without a deductible schedule.
         return PhysicalDamageSelection()
@@ -39,11 +55,10 @@ def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
 
     policy_ids = {v.id for v in policy_vehicles if v.id is not None}
     by_vehicle = {v.id: {} for v in vehicles}
-    for row in rows:
-        vehicle_id = sole_id if row.vehicle_id is None else row.vehicle_id
+    for vehicle_id, row in rows:
         if vehicle_id not in policy_ids:
             return PhysicalDamageSelection(
-                issue="Assign each Comp and Collision row to a vehicle in the policy before issuing a certificate.",
+                issue="Assign each physical damage row to a vehicle in the policy before issuing a certificate.",
                 scheduled=True,
             )
         if vehicle_id not in by_vehicle:
@@ -58,10 +73,15 @@ def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
 
     if any(not values for values in by_vehicle.values()):
         return PhysicalDamageSelection(
-            issue="A selected vehicle has no assigned Comp or Collision coverage. Check the policy or change the selection.",
+            issue="A selected vehicle has no assigned physical damage coverage. Check the policy or change the selection.",
             scheduled=True,
         )
-    pairs = {(values.get("COMP", ""), values.get("COLL", "")) for values in by_vehicle.values()}
+    pairs = {
+        (values["APD"], values["APD"])
+        if "APD" in values
+        else (values.get("COMP", ""), values.get("COLL", ""))
+        for values in by_vehicle.values()
+    }
     if len(pairs) != 1:
         return PhysicalDamageSelection(
             issue="These vehicles have different coverage or deductibles. Create separate certificates for each matching group.",

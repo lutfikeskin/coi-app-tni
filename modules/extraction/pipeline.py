@@ -87,7 +87,7 @@ class ExtractionPipeline(runner.ExtractionPipeline):
 
     def _open_pdf(self, file_bytes: bytes, pdf_document: SandboxedPdf | None):
         # Looked up here at call time: the application's sandboxed reader and errors.
-        return PdfProcessor(file_bytes, document=pdf_document)
+        return PdfProcessor(file_bytes, document=pdf_document, config=self._config)
 
     def _open_result_cache(self):
         return ExtractionCache()

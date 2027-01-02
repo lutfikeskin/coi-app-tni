@@ -450,18 +450,24 @@ def validate_review_gl_details(submitted: Mapping[str, Any] | None) -> dict[str,
     return overrides
 
 
+def review_product_extensions(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve nested extraction values and the flat fields that override them."""
+    from policyextract.model.from_payload import flatten_product_data_to_extensions
+
+    combined = flatten_product_data_to_extensions(payload.get("product_data"))
+    existing = payload.get("product_extensions")
+    if isinstance(existing, Mapping):
+        combined.update(existing)
+    return combined
+
+
 def apply_product_extension_overrides(
     payload: Mapping[str, Any],
     overrides: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """Merge flattened ``product_data``, existing ``product_extensions``, and review overrides."""
-    from policyextract.model.from_payload import flatten_product_data_to_extensions
-
     merged = copy.deepcopy(dict(payload))
-    combined = flatten_product_data_to_extensions(merged.get("product_data"))
-    existing = merged.get("product_extensions")
-    if isinstance(existing, Mapping):
-        combined.update(copy.deepcopy(dict(existing)))
+    combined = review_product_extensions(merged)
     if isinstance(overrides, Mapping):
         for key, value in overrides.items():
             if not isinstance(key, str) or "." not in key:

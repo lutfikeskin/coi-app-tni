@@ -147,6 +147,34 @@ def test_bitrix_bot_migration_matches_the_orm_and_reverses(tmp_path):
     assert NEW_TABLES <= set(inspect(engine).get_table_names())
 
 
+def test_init_db_repairs_legacy_action_fk_before_creating_cards(tmp_path):
+    from core.database import init_db
+    from scripts.stamp_alembic_head_if_current import schema_matches_head
+
+    path = tmp_path / "legacy-actions.db"
+    bootstrap = create_engine(f"sqlite:///{path}")
+    _previous_head(bootstrap)
+    bootstrap.dispose()
+    engine = init_db(str(path))
+    try:
+        indexes = inspect(engine).get_indexes("agent_actions")
+        assert any(
+            index["name"] == "uq_agent_actions_tenant_id"
+            and index["unique"]
+            and index["column_names"] == ["tenant_id", "id"]
+            for index in indexes
+        )
+        assert schema_matches_head(engine)
+        with engine.begin() as connection:
+            assert not connection.exec_driver_sql(
+                "PRAGMA foreign_key_check(bitrix_bot_cards)"
+            ).all()
+            connection.exec_driver_sql("DROP INDEX uq_agent_actions_tenant_id")
+        assert not schema_matches_head(engine)
+    finally:
+        engine.dispose()
+
+
 def test_bitrix_bot_cards_migration_matches_orm_enforces_invariants_and_reverses(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'bitrix-bot-cards.db'}")
     _previous_head(engine)

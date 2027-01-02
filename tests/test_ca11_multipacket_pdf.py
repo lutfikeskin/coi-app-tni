@@ -601,17 +601,62 @@ def test_p05_sliced_packet_targeted_verification_maps_page_numbers_to_original_p
     assert verification["target_results"][0]["page_number"] == 24
 
 
+def test_packet_slicing_and_recount_never_open_pypdf_in_host(monkeypatch):
+    pdf = _synthetic_25_page_us_packet()
+    provider = _RecordingProvider(_clean_commercial_auto_payload())
+    reader = pypdf.PdfReader
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("The host attempted to parse an untrusted packet")
+
+    with monkeypatch.context() as host:
+        host.setattr(pypdf, "PdfReader", forbidden)
+        host.setattr(pypdf, "PdfWriter", forbidden)
+        # The provider double normally reparses the upload to count pages.
+        host.setattr(
+            provider,
+            "upload_document",
+            lambda data: provider.uploaded_bytes.append(data) or OpaqueDocumentReference("doc"),
+        )
+        Extractor(provider=provider).extract(pdf)
+    assert len(reader(io.BytesIO(provider.uploaded_bytes[0])).pages) == 10
+
+
+def test_slice_enforces_configured_output_byte_limit():
+    from policyextract.errors import UnsafePdfError
+
+    processor = PdfProcessor(
+        _synthetic_25_page_us_packet(), config=ExtractorConfig(max_file_bytes=128)
+    )
+    with pytest.raises(UnsafePdfError):
+        processor.create_slice([0], strict=True)
+
+
+def test_slice_resource_refusal_survives_the_pipeline_without_upload(monkeypatch):
+    from policyextract.errors import UnsafePdfError
+    from policyextract.pdf.sandbox import UNSAFE_PDF_MESSAGE
+
+    def refuse(self, indices):
+        raise UnsafePdfError(UNSAFE_PDF_MESSAGE)
+
+    monkeypatch.setattr(PdfProcessor, "_slice_document", refuse)
+    provider = _RecordingProvider(_clean_commercial_auto_payload())
+    with pytest.raises(UnsafePdfError):
+        Extractor(provider=provider).extract(_synthetic_25_page_us_packet())
+    assert not provider.uploaded_bytes
+
+
 def test_p05_slice_failure_fails_closed_without_uploading_full_packet(monkeypatch):
     from policyextract.errors import ExtractionError
 
     pdf = _synthetic_25_page_us_packet()
     provider = _RecordingProvider(_clean_commercial_auto_payload())
 
-    # Simulate an internal pypdf slicing error.
-    def _boom(self, page):
+    # Simulate failure at the sandbox boundary.
+    def _boom(self, page_indices):
         raise RuntimeError("corrupt xref during slice")
 
-    monkeypatch.setattr(pypdf.PdfWriter, "add_page", _boom)
+    monkeypatch.setattr(PdfProcessor, "_slice_document", _boom)
 
     # Strict slicing raises explicitly instead of returning the full document.
     with pytest.raises(ExtractionError):

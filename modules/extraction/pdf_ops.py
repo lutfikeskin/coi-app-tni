@@ -1,25 +1,6 @@
-"""The application's PdfProcessor: the library's, reading through the app's PDF sandbox.
+"""Use the application's sandbox limits, child environment and errors for reads and slices."""
 
-The implementation lives in policyextract.pdf.ops.
-
-``PdfProcessor`` here subclasses the library class only to make its first read through
-``core.platform.pdf_sandbox.read_pdf``, which applies the ``PDF_SANDBOX_*`` limits and
-raises the application's errors, the ones the pipeline catches. ``read_pdf`` is looked
-up in this module on every read, so tests can patch ``modules.extraction.pdf_ops.read_pdf``.
-
-``PdfProcessor`` here is not the library's class. Since the
-pipeline moved into the library (Milestone 3b), the application's pipeline
-(``modules.extraction.pipeline.ExtractionPipeline``) builds this class in its
-``_open_pdf`` seam, so uploads keep the ``PDF_SANDBOX_*`` limits, the whitelisted child
-environment and the application's errors, which the job runner's ``invalid_pdf`` and
-``unsafe_pdf`` mapping and the 415 handler catch. The library runner on its own reads
-with the library's ``PdfProcessor`` and default reader, which take the runner's
-``ExtractorConfig`` limits (page cap, deadline, memory cap), give the child only
-``LANG`` and raise the library's errors. This subclass ignores that config: the
-application's reader applies the ``PDF_SANDBOX_*`` limits and ``DEFAULT_MAX_PDF_PAGES``.
-"""
-
-from core.platform.pdf_sandbox import read_pdf
+from core.platform.pdf_sandbox import read_pdf, slice_pdf
 from policyextract.pdf import ops as _library_ops
 from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
 from policyextract.pdf.sandbox import SandboxedPdf
@@ -32,3 +13,6 @@ class PdfProcessor(_library_ops.PdfProcessor):
 
     def _read_document(self) -> SandboxedPdf:
         return read_pdf(self.file_bytes, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)
+
+    def _slice_document(self, page_indices: list[int]) -> tuple[bytes, int]:
+        return slice_pdf(self.file_bytes, page_indices, max_file_bytes=self._config.max_file_bytes)

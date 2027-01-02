@@ -217,6 +217,9 @@ def test_package_vehicle_med_pay_does_not_conflict_with_gl(portfolio, monkeypatc
         ("wc", "WC_DISEASE_POLICY", {"aggregate": 500_000}),
         ("auto", "AUTO_LIAB_CSL", {"combined_single_limit": 2_000_000}),
         ("gl", "MED_PAY", {"per_person": 10_000}),
+        ("gl", "GL_OCCURRENCE", {"per_occurrence": 500_000}),
+        ("gl", "GL_AGGREGATE", {"aggregate": 3_000_000}),
+        ("ntl", "NTL", {"combined_single_limit": 500_000}),
         ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 250_000}),
         ("cargo", "CARGO_LEGAL_LIAB", {"per_occurrence": 150_000, "deductible": 3_000}),
     ],
@@ -237,7 +240,9 @@ def test_conflicting_recorded_limits_exclude_entire_source(portfolio, slot, code
     assert slot not in choices.options
     assert slot not in choices.defaults(primary)
     assert any(disputed.policy_number in msg and "Conflicting" in msg for msg in choices.exclusions)
-    assert slot not in source_options(query.portfolio, disputed).options
+    own_choices = source_options(query.portfolio, disputed)
+    assert slot not in own_choices.options
+    assert slot in own_choices.primary_conflicts
     assert slot not in _prepare(session, primary).payload["line_sources"]
 
     key = f"{primary.id}.{primary.version}.{disputed.id}.{disputed.version}"
@@ -445,6 +450,44 @@ def test_split_auto_other_aggregate_and_per_line_codes(portfolio, monkeypatch):
     assert "also listed as an additional insured" not in prep.holder["description"]
 
 
+def test_mixed_auto_and_duplicate_gl_keep_the_editor_and_assistant_in_sync(portfolio):
+    session = portfolio.session
+    policy = seed_lines(session, slots=("auto",))["auto"]
+    policy.coverages.extend(
+        Coverage(coverage_code="GL_OCCURRENCE", per_occurrence=amount)
+        for amount in (500_000, 1_000_000)
+    )
+    session.flush()
+    query = CoiQueryService(session)
+    defaults = query.compose_defaults(policy)
+    assert [(slot.name, slot.letter) for slot in defaults.slots] == [("auto", "A")]
+    prep = _prepare(session, policy, coverage=query.default_coverage_input(policy))
+    assert set(prep.payload["line_sources"]) == {"auto"}
+
+
+def test_customer_choice_shows_business_names_across_distinct_lines(portfolio):
+    session = portfolio.session
+    auto, gl, cargo = seed_lines(session).values()
+    # A blank business name on one policy must not conceal a mismatch between the others.
+    gl.business_name, cargo.business_name = "Example East", "Example West"
+    session.flush()
+    page = CoiQueryService(session).build_page(customer_id=auto.customer_id)
+    assert page.selected_policy_id is None
+    labels = dict(page.customer_choices)
+    assert set(labels) == {auto.id, gl.id, cargo.id}
+    assert gl.business_name in labels[gl.id] and cargo.business_name in labels[cargo.id]
+    engine, customer_id = session.get_bind(), auto.customer_id
+    portfolio.commit()
+    user = _session(engine)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", user.raw_token)
+        response = client.get("/coi/create", params={"customer_id": customer_id})
+        assert response.status_code == 200
+        assert "Example East" in response.text and "Example West" in response.text
+        assert "Choose a starting policy" in response.text
+        assert "cover the same line" not in response.text
+
+
 def test_ambiguous_or_incompatible_siblings_are_never_guessed(portfolio):
     session = portfolio.session
     policies = seed_lines(session, slots=("auto", "gl", "gl2", "gl3", "gl4", "gl5", "gl6", "gl7"))
@@ -455,7 +498,11 @@ def test_ambiguous_or_incompatible_siblings_are_never_guessed(portfolio):
     policies["gl6"].expiration_date = business_time.today() - timedelta(days=1)
     policies["gl7"].policy_status = "rescinded"
     page = CoiQueryService(session).build_page(customer_id=auto.customer_id)
-    assert page.selected_policy_id == auto.id
+    assert page.selected_policy_id is None
+    assert set(dict(page.customer_choices)) == {
+        policies[k].id for k in ("auto", "gl", "gl2", "gl3")
+    }
+    page = CoiQueryService(session).build_page(policy_id=auto.id)
     assert not page.compose.gl_source and not page.compose.has_general_liability
     assert len(page.compose.gl_options) == 2
     assert "2 active GL policies" in page.compose.slots[0].warning
@@ -515,6 +562,87 @@ def test_account_only_match_and_expired_gl_cannot_be_replaced_with_preset(portfo
     assert page.compose.recorded_gl and not page.compose.gl_options
     with pytest.raises(ApplicationValidationError, match="Choose a recorded General Liability"):
         _prepare(session, auto, coverage=CoiCoverageFormInput(has_general_liability=True))
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+@pytest.mark.parametrize("coi_type", ["Lienholder", "Certificate Holder"])
+def test_apd_only_schedule_supplies_both_deductibles(portfolio, assigned, coi_type):
+    session = portfolio.session
+    vehicle = Vehicle(vin="1HGCM82633A004352")
+    policy = seed_lines(session, slots=("auto",), auto_vehicles=[vehicle])["auto"]
+    if assigned:
+        policy.vehicles.append(Vehicle(vin="1FTFW1ET9DFC10312"))
+    policy.coverages = [
+        Coverage(coverage_code="APD", vehicle=vehicle if assigned else None, deductible=750)
+    ]
+    session.flush()
+    prep = _prepare(
+        session,
+        policy,
+        coi_type=coi_type,
+        vehicle_ids=[vehicle.id],
+        coverage=CoiCoverageFormInput(
+            include_physical_damage=coi_type != "Lienholder",
+            comp_deductible="$1",
+            coll_deductible="$2",
+        ),
+    )
+    line = prep.payload["line_sources"]["physical_damage"]
+    assert (line["comp_deductible"], line["coll_deductible"]) == ("$750", "$750")
+
+
+@pytest.mark.parametrize(
+    "coverage",
+    [None, CoiCoverageFormInput(), CoiCoverageFormInput(has_non_trucking_liability=True)],
+)
+def test_implicit_or_legacy_ntl_must_cover_selected_vehicle(portfolio, coverage):
+    session = portfolio.session
+    policy = seed_lines(session, slots=("ntl",))["ntl"]
+    first, second = Vehicle(vin="1HGCM82633A004352"), Vehicle(vin="1FTFW1ET9DFC10312")
+    policy.vehicles = [first, second]
+    policy.coverages[0].vehicle = first
+    session.flush()
+    with pytest.raises(ApplicationValidationError, match="schedule does not cover"):
+        _prepare(session, policy, vehicle_ids=[second.id], coverage=coverage)
+    prep = _prepare(session, policy, vehicle_ids=[first.id], coverage=coverage)
+    assert "ntl" in prep.payload["line_sources"]
+
+
+def test_apd_without_a_deductible_keeps_manual_lienholder_entry(portfolio):
+    session = portfolio.session
+    vehicle = Vehicle(vin="1HGCM82633A004352")
+    policy = seed_lines(session, slots=("auto",), auto_vehicles=[vehicle])["auto"]
+    policy.coverages.append(Coverage(coverage_code="APD", vehicle=vehicle))
+    session.flush()
+    assert (
+        "physical_damage" not in source_options(CoiQueryService(session).portfolio, policy).options
+    )
+    prep = _prepare(
+        session,
+        policy,
+        coi_type="Lienholder",
+        vehicle_ids=[vehicle.id],
+        coverage=CoiCoverageFormInput(comp_deductible="$500", coll_deductible="$750"),
+    )
+    assert (prep.payload["comp_deductible"], prep.payload["coll_deductible"]) == ("$500", "$750")
+
+
+def test_conflicting_ntl_cannot_leak_through_flat_payload(portfolio):
+    session = portfolio.session
+    policy = seed_lines(session, slots=("auto",))["auto"]
+    policy.coverages.extend(
+        Coverage(coverage_code="NTL", combined_single_limit=n) for n in (500000, 800000)
+    )
+    session.flush()
+    with pytest.raises(ApplicationValidationError, match="Conflicting"):
+        _prepare(session, policy, coverage=CoiCoverageFormInput(has_auto_liability=True))
+    for coverage in (
+        None,
+        CoiCoverageFormInput(has_auto_liability=True, has_non_trucking_liability=False),
+    ):
+        prep = _prepare(session, policy, coverage=coverage)
+        assert not prep.payload["has_non_trucking_liability"]
+        assert set(prep.payload["line_sources"]) == {"auto"}
 
 
 def test_physical_damage_sibling_uses_own_schedule_and_cannot_share_cargo_row(

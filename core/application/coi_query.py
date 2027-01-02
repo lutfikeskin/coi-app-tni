@@ -320,7 +320,18 @@ class CoiQueryService:
                 customer_choices = tuple(
                     (
                         p.id,
-                        f"{p.carrier_name} · {p.policy_number} · {p.insured_name} · {p.effective_date} – {p.expiration_date}",
+                        " · ".join(
+                            filter(
+                                None,
+                                (
+                                    p.carrier_name,
+                                    p.policy_number,
+                                    p.insured_name,
+                                    p.business_name,
+                                    f"{p.effective_date} – {p.expiration_date}",
+                                ),
+                            )
+                        ),
                     )
                     for p in candidates
                 )

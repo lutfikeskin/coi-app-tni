@@ -220,11 +220,14 @@ def test_bare_runner_gives_the_sandbox_the_configured_limits(bare_env, monkeypat
     monkeypatch.setattr(ops, "read_pdf", spy_read_pdf)
     monkeypatch.setattr(sandbox.subprocess, "run", spy_run)
     config = ExtractorConfig(
-        max_pages=20, pdf_sandbox_timeout_seconds=45, pdf_sandbox_max_memory_mb=512
+        max_pages=20,
+        max_file_bytes=1_000_000,
+        pdf_sandbox_timeout_seconds=45,
+        pdf_sandbox_max_memory_mb=512,
     )
     pdf = _padded_case_pdf(PAGE_LIMIT_CASE, 11)
 
-    _data, _usage, error = _run_case(pdf, _case_provider(PAGE_LIMIT_CASE), config)
+    data, _usage, error = _run_case(pdf, _case_provider(PAGE_LIMIT_CASE), config)
 
     assert error is None
     assert reads == [
@@ -235,6 +238,8 @@ def test_bare_runner_gives_the_sandbox_the_configured_limits(bare_env, monkeypat
             "max_memory_mb": 512,
         }
     ]
+    selected = data["extraction_audit"]["packet_triage"]["selected_pages"]
+    assert len(selected) == config.max_model_pages
     assert children == [
         (
             {
@@ -245,5 +250,14 @@ def test_bare_runner_gives_the_sandbox_the_configured_limits(bare_env, monkeypat
                 "memory_bytes": 512 * 1024 * 1024,
             },
             45,
-        )
+        ),
+        (
+            {
+                "page_indices": [page - 1 for page in selected],
+                "max_file_bytes": 1_000_000,
+                "cpu_seconds": 45,
+                "memory_bytes": 512 * 1024 * 1024,
+            },
+            45,
+        ),
     ]

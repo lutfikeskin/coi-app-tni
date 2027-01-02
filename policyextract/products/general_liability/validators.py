@@ -14,7 +14,6 @@ from typing import Any
 from policyextract.validation.result import (
     ValidationFinding,
     ValidationResult,
-    register_validation_code,
 )
 from policyextract.validation.rules import (
     DATE_FORMATS,
@@ -36,12 +35,12 @@ from policyextract.validation.rules import (
     validate_with_rules,
 )
 
-MISSING_GL_OCCURRENCE = register_validation_code("MISSING_GL_OCCURRENCE")
-MISSING_GL_AGGREGATE = register_validation_code("MISSING_GL_AGGREGATE")
-CLAIMS_MADE_MISSING_RETRO_DATE = register_validation_code("CLAIMS_MADE_MISSING_RETRO_DATE")
-INVALID_GL_SUBLIMIT_ORDER = register_validation_code("INVALID_GL_SUBLIMIT_ORDER")
-UNEXPECTED_VEHICLE_SCHEDULE = register_validation_code("UNEXPECTED_VEHICLE_SCHEDULE")
-AMBIGUOUS_GL_TRIGGER = register_validation_code("AMBIGUOUS_GL_TRIGGER")
+MISSING_GL_OCCURRENCE = "MISSING_GL_OCCURRENCE"
+MISSING_GL_AGGREGATE = "MISSING_GL_AGGREGATE"
+CLAIMS_MADE_MISSING_RETRO_DATE = "CLAIMS_MADE_MISSING_RETRO_DATE"
+INVALID_GL_SUBLIMIT_ORDER = "INVALID_GL_SUBLIMIT_ORDER"
+UNEXPECTED_VEHICLE_SCHEDULE = "UNEXPECTED_VEHICLE_SCHEDULE"
+AMBIGUOUS_GL_TRIGGER = "AMBIGUOUS_GL_TRIGGER"
 
 _DISALLOWED_COVERAGE_CODE = (
     "This coverage is not supported for General Liability. "

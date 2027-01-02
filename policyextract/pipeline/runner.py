@@ -19,7 +19,7 @@ from policyextract.hooks import (
     UnlimitedUsageMeter,
     UsageMeter,
 )
-from policyextract.pdf.ops import PdfProcessor, count_pdf_pages
+from policyextract.pdf.ops import PdfProcessor
 from policyextract.pdf.packet_triage import slice_sandboxed_pdf, triage_packet_pages
 from policyextract.pdf.sandbox import SandboxedPdf, validate_page_count
 from policyextract.pipeline.cache_keys import extraction_result_cache_scope, result_cache_key
@@ -388,10 +388,11 @@ class ExtractionPipeline:
                         list(triage.selected_indices),
                         strict=True,
                     )
-                    sliced_page_count = count_pdf_pages(model_file_bytes)
+                    # The sandbox recounts the written pages. Reject any full-document
+                    # fallback from a custom processor before uploading to the provider.
                     if (
-                        sliced_page_count != len(triage.selected_indices)
-                        or sliced_page_count > model_page_budget
+                        model_file_bytes == file_bytes
+                        or len(triage.selected_indices) > model_page_budget
                     ):
                         raise ExtractionError(
                             "Sliced PDF page count does not match model page budget."
@@ -405,6 +406,9 @@ class ExtractionPipeline:
                         "failed",
                         metadata={"error_class": type(exc).__name__},
                     )
+                    if isinstance(exc, UnsupportedMediaError):
+                        self._fail_run(ctx, type(exc).__name__, None)
+                        return None, {"source": "error", "cost": 0}, str(exc)
                     if isinstance(exc, ExtractionError):
                         raise
                     raise ExtractionError(
@@ -621,15 +625,6 @@ class ExtractionPipeline:
                 if malformed_rows:
                     endorsement_audit["malformed_rows"] = malformed_rows
                 schema_flags = list(ctx.usage_metadata.get("schema_quality_flags") or [])
-                if (
-                    strategy_decision.signals.file_valid
-                    and strategy_decision.signals.document_kind_hint == "scanned"
-                ):
-                    early_text = active_processor.early_page_text_lower()
-                    if (
-                        not isinstance(early_text, str) or not early_text.strip()
-                    ) and "grounding_uncheckable_no_text" not in schema_flags:
-                        schema_flags.append("grounding_uncheckable_no_text")
                 if schema_flags:
                     endorsement_audit["quality_flags"] = schema_flags
                 final_result = {
@@ -676,20 +671,15 @@ class ExtractionPipeline:
                         final_result.setdefault("extraction_audit", {})["coverage_signal_audit"] = (
                             signal_warnings
                         )
-                if triage.sliced:
-                    final_result["field_evidence"] = build_field_evidence(
-                        active_processor,
-                        final_result,
-                        page_index_map=triage.selected_indices,
-                    )
-                else:
-                    final_result["field_evidence"] = build_field_evidence(
-                        active_processor, final_result
-                    )
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
 
+            final_result["field_evidence"] = build_field_evidence(
+                active_processor,
+                final_result,
+                page_index_map=triage.selected_indices if triage.sliced else None,
+            )
             if triage.sliced and isinstance(final_result, dict):
                 triage_audit = final_result.setdefault("extraction_audit", {})
                 if isinstance(triage_audit, dict):

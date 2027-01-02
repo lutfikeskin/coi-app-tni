@@ -14,6 +14,8 @@ Covers:
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from types import SimpleNamespace
 
 from policyextract.catalog import CATALOG_VERSION
@@ -32,6 +34,31 @@ from policyextract.pipeline.coverage_backfill import synthesize_missing_coverage
 from policyextract.pipeline.gl_flat_limits import apply_gl_flat_repairs
 from policyextract.products.product_profiles import get_product_profile
 from policyextract.registry import default_registry
+
+
+def test_gl_dispositions_survive_a_fresh_validation_only_process():
+    script = """
+import sys
+import policyextract.validation as validation
+
+for code in (
+    "MISSING_GL_OCCURRENCE", "MISSING_GL_AGGREGATE", "CLAIMS_MADE_MISSING_RETRO_DATE",
+    "INVALID_GL_SUBLIMIT_ORDER", "UNEXPECTED_VEHICLE_SCHEDULE", "AMBIGUOUS_GL_TRIGGER",
+):
+    assert validation.is_known_validation_code(code), code
+    finding = validation.ValidationFinding("ERROR", code, "coverages", None, "Check coverage")
+    metadata = validation.build_validation_metadata(validation.ValidationResult((finding,)))
+    review = validation.derive_system_review_from_payload({"validation": metadata})
+    assert review.disposition == "BLOCK" and review.reason_codes == (code,)
+    assert validation.system_review_from_summary({
+        "system_review_disposition": "BLOCK",
+        "system_review_priority": 3,
+        "system_reason_codes": [code],
+    }) == review
+assert "policyextract.products.product_profiles" not in sys.modules
+assert "policyextract.products.general_liability.validators" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_catalog_version_and_new_gl_codes_admitted_on_gl_and_ca():

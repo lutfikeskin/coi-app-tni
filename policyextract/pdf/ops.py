@@ -1,21 +1,18 @@
 import hashlib
-import io
 import json
 import re
 
-import pypdf
-
 from policyextract._logging import logger
 from policyextract.config import ExtractorConfig
-from policyextract.errors import ExtractionError
-from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf
+from policyextract.errors import ExtractionError, UnsafePdfError
+from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf, slice_pdf
 
 __all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor", "count_pdf_pages"]
 
 
 def count_pdf_pages(file_bytes: bytes) -> int:
-    """Return the page count of a PDF byte payload using pypdf."""
-    return len(pypdf.PdfReader(io.BytesIO(file_bytes)).pages)
+    """Count pages without decoding page text or opening the PDF in the caller."""
+    return read_pdf(file_bytes, max_pages=None, text_pages=0).page_count
 
 
 # Stop decoding page text past this many characters. Real policy pages are a
@@ -27,18 +24,9 @@ EXTRACTED_TEXT_CHAR_BUDGET = PAGE_TEXT_CHAR_BUDGET
 class PdfProcessor:
     """
     Handles all PDF manipulation logic: hashing, dimension reading, and slicing.
-    Isolates pypdf dependency from the main pipeline.
-
-    Page count, page sizes and page text come from one read in the PDF sandbox
-    (``policyextract.pdf.sandbox``): handed in by a caller that already
-    validated the upload there, or made on first use by :meth:`_read_document`,
-    which a host overrides to read with its own limits. Only ``create_slice``
-    still parses in this process.
-
-    ``config`` supplies the limits of that first read: ``max_pages``,
-    ``pdf_sandbox_timeout_seconds`` and ``pdf_sandbox_max_memory_mb``. Without one
-    the processor uses the ``ExtractorConfig`` defaults, which are also
-    ``read_pdf``'s.
+    Both reading and slicing run in the sandbox. A host can supply an
+    existing sandbox read and override _read_document and _slice_document
+    to use its own resource limits and error types.
     """
 
     def __init__(
@@ -51,7 +39,6 @@ class PdfProcessor:
         self.file_bytes = file_bytes
         self._document = document
         self._config = config if config is not None else ExtractorConfig()
-        self._reader = None
         self._early_page_text: str | None = None
 
     def _read_document(self) -> SandboxedPdf:
@@ -71,11 +58,14 @@ class PdfProcessor:
             self._document = self._read_document()
         return self._document
 
-    @property
-    def reader(self):
-        if self._reader is None:
-            self._reader = pypdf.PdfReader(io.BytesIO(self.file_bytes))
-        return self._reader
+    def _slice_document(self, page_indices: list[int]) -> tuple[bytes, int]:
+        return slice_pdf(
+            self.file_bytes,
+            page_indices,
+            max_file_bytes=self._config.max_file_bytes,
+            timeout_seconds=self._config.pdf_sandbox_timeout_seconds,
+            max_memory_mb=self._config.pdf_sandbox_max_memory_mb,
+        )
 
     def get_hash(self) -> str:
         """Returns SHA256 hash of the file bytes."""
@@ -136,35 +126,19 @@ class PdfProcessor:
         instead of falling back to the full document or page 0.
         """
         try:
-            writer = pypdf.PdfWriter()
-            total_pages = len(self.reader.pages)
-
-            valid_pages = [p for p in page_indices if 0 <= p < total_pages]
-
-            if not valid_pages or (strict and len(valid_pages) != len(page_indices)):
-                if strict:
-                    raise ExtractionError(
-                        "Failed to slice PDF packet: selected pages are out of range."
-                    )
-                # Fallback: if no valid pages, return the first page to avoid empty PDF error
-                # or maybe just return self.file_bytes?
-                # For safety in extraction, a single page is better than a full doc crash
-                logger.warning(
-                    "PdfProcessor found no valid pages to slice for indices %s. Fallback to page 0.",
-                    page_indices,
+            total_pages = self.get_page_count()
+            valid_pages = [p for p in page_indices if type(p) is int and 0 <= p < total_pages]
+            if strict and (not valid_pages or len(valid_pages) != len(page_indices)):
+                raise ExtractionError(
+                    "Failed to slice PDF packet: selected pages are out of range."
                 )
-                valid_pages = [0]
-
-            for p in valid_pages:
-                writer.add_page(self.reader.pages[p])
-
-            out_buffer = io.BytesIO()
-            writer.write(out_buffer)
-            sliced_bytes = out_buffer.getvalue()
-            if strict and count_pdf_pages(sliced_bytes) != len(valid_pages):
+            selected = valid_pages or [0]
+            sliced_bytes, page_count = self._slice_document(selected)
+            if page_count != len(selected):
                 raise ExtractionError("Failed to slice PDF packet: sliced page count mismatch.")
             return sliced_bytes
-
+        except UnsafePdfError:
+            raise
         except Exception as e:
             logger.error("PdfProcessor Error: %s", type(e).__name__)
             if strict:
