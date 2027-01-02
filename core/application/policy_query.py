@@ -2367,17 +2367,18 @@ class PolicyQueryService:
             if existing_policy.policy_term_id
             else None
         )
+        canonical_candidate = content_to_dict(content_from_normalized_payload(normalized))
         if latest is not None:
             is_changed = (
                 latest.snapshot_schema_version != SNAPSHOT_VERSION
-                or latest.canonical_snapshot
-                != content_to_dict(content_from_normalized_payload(normalized))
+                or latest.canonical_snapshot != canonical_candidate
             )
         return {
             "is_changed": is_changed,
             "changes": changes,
             "collection_changes": collection_changes,
             "current_payload": policy_collection_payload(existing_policy),
+            "canonical_candidate": canonical_candidate,
             "prepared_candidate": normalized,
             "prepared_policy_id": existing_policy.id,
             "prepared_policy_version": existing_policy.version,

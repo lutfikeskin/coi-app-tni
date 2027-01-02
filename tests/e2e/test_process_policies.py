@@ -770,13 +770,13 @@ def test_laptop_upload_containment_and_batch_guard(admin_page, base_url):
     expect(start).to_be_disabled()
 
 
-def test_existing_update_requires_fresh_differences(admin_page, base_url, e2e_env):
+@pytest.fixture
+def existing_policy_review(e2e_env, base_url, request):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
     from core.application.artifact_storage_fs import FileSystemArtifactStore
     from core.application.policy_review import PolicyReviewService
-    from core.database import Policy
     from tests.test_extraction_jobs import (
         _execute_with_payload,
         _saveable_payload,
@@ -785,22 +785,83 @@ def test_existing_update_requires_fresh_differences(admin_page, base_url, e2e_en
 
     engine = create_engine(e2e_env["database_url"])
     store = FileSystemArtifactStore(str(e2e_env["artifact_dir"]))
-    job_id, _ = _seed_user_and_job(engine, store, idempotency_key="e2e-live-diff")
-    number = "SYN-LIVE-DIFF"
+    job_id, _ = _seed_user_and_job(engine, store, idempotency_key=request.node.name)
+    number = f"SYN-{job_id[:8]}"
     payload = _saveable_payload(policy_number=number)
     payload["coverages"] = []
     payload["vehicles"] = [
-        {"vin": "1HGCM82633A004352", "make": "Demo", "model": "Test", "year": 2022}
+        {
+            "vin": "1HGCM82633A004352",
+            "make": "Demo",
+            "model": "Test",
+            "year": 2022,
+            "vehicle_type": "Pickup",
+        }
     ]
+    if getattr(request, "param", None) == "gl":
+        payload["classification"]["policy_type"] = "general_liability"
+        payload["vehicles"] = []
+        payload["coverages"] = [
+            {
+                "coverage_code": "GL_OCCURRENCE",
+                "limits": {"per_occurrence": 1000000, "deductible": 500},
+            },
+            {"coverage_code": "GL_AGGREGATE", "limits": {"aggregate": 2000000}},
+        ]
+        payload["product_data"] = {
+            "general_liability": {
+                "coverage_trigger": "claims_made",
+                "retroactive_date": "01/01/2020",
+            }
+        }
+    else:
+        payload["drivers"] = [{"name": "Demo Driver"}]
     payload["policy"]["premium"] = "7200"
     with Session(engine) as session:
         assert PolicyReviewService(session).save_reviewed(payload).success
     payload["policy"]["premium"] = "8450"
+    payload["policy"]["naic_number"] = "24260"
+    assert "naic" not in payload["policy"]
     _execute_with_payload(engine, store, job_id, payload)
+    yield engine, number, f"{base_url}/policies/process/jobs/{job_id}"
+    engine.dispose()
 
+
+@pytest.mark.parametrize("existing_policy_review", ["auto", "gl"], indirect=True)
+def test_existing_update_accepts_unchanged_naic_on_first_save(admin_page, existing_policy_review):
+    from sqlalchemy.orm import Session
+
+    from core.database import Policy
+
+    engine, number, path = existing_policy_review
+    page = admin_page
+    page.goto(f"{path}/review")
+    expect(page.locator('input[name="naic_number"]')).to_have_value("24260")
+    token = page.locator('input[name="reviewed_diff_token"]').input_value()
+    assert token
+    page.locator("#confirm-existing-update").check()
+    with page.expect_response(f"{path}/save") as saved:
+        page.get_by_role("button", name="Save to the Database").click()
+    assert dict(parse_qsl(saved.value.request.post_data))["reviewed_diff_token"] == token
+    assert saved.value.status == 303
+    with Session(engine) as session:
+        policy = session.query(Policy).filter_by(policy_number=number).one()
+        assert (policy.naic_number, policy.premium) == ("24260", "8450")
+        if policy.policy_type == "general_liability":
+            assert any(row.deductible == 500 for row in policy.coverages)
+        else:
+            assert policy.vehicles[0].vehicle_type == "Pickup"
+            assert policy.drivers[0].full_name == "Demo Driver"
+
+
+def test_existing_update_requires_fresh_differences(admin_page, existing_policy_review):
+    from sqlalchemy.orm import Session
+
+    from core.database import Policy
+
+    engine, number, path = existing_policy_review
     page = admin_page
     page.set_viewport_size({"width": 1440, "height": 900})
-    path = f"{base_url}/policies/process/jobs/{job_id}"
     page.goto(f"{path}/review")
     confirm = page.locator("#confirm-existing-update")
     save = page.get_by_role("button", name="Save to the Database")
@@ -842,4 +903,3 @@ def test_existing_update_requires_fresh_differences(admin_page, base_url, e2e_en
         policy = session.query(Policy).filter_by(policy_number=number).one()
         assert policy.premium == "9325"
         assert not policy.vehicles
-    engine.dispose()

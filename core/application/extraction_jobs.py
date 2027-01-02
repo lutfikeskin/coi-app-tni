@@ -243,7 +243,9 @@ def _reviewed_diff_token(preview: PolicyReviewPreview | None, action: str | None
             "version": diff["prepared_policy_version"],
             "revision_id": diff["prepared_revision_id"],
             "changes": diff["changes"],
-            "candidate": preview.prepared_candidate,
+            # Bind to the exact content compared with the saved revision. The prepared
+            # input can also contain source aliases (e.g. naic) and extraction metadata.
+            "candidate": diff["canonical_candidate"],
         },
         sort_keys=True,
         separators=(",", ":"),

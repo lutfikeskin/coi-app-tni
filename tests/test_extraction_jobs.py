@@ -44,6 +44,7 @@ from core.application.pdf_upload import validate_pdf_structure
 from core.application.policy_review import PolicyReviewService, ReviewSaveCommand
 from core.audit import AuditActor
 from core.database import (
+    AdditionalInterest,
     ApiUsage,
     AppEvent,
     AppUser,
@@ -2788,6 +2789,51 @@ def test_save_review_rejects_missing_required_fields_before_db_write(tmp_path):
         assert [err.field for err in exc_end.value.field_errors] == ["parent_policy_number"]
 
 
+def test_confirmation_uses_canonical_values_and_schedule_order(tmp_path):
+    engine = init_db(str(tmp_path / "canonical-confirm.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="canonical-confirm")
+    payload = _saveable_payload()
+    payload["coverages"] = []
+    with UnitOfWork(engine) as uow:
+        assert PolicyReviewService(uow.session).save_reviewed(payload, commit=False).success
+        uow.commit()
+    payload["policy"].update(
+        naic_number="24260", business_name=None, effective_date="01/01/2026", premium="8450"
+    )
+    payload["drivers"] = [{"full_name": "Driver A"}, {"full_name": "Driver B"}]
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        token = service.get_review_for_job(job_uuid).reviewed_diff_token
+        assert token
+
+        def submitted_token(**kwargs):
+            return service.build_review_with_submitted_values(
+                job_uuid, **kwargs
+            ).reviewed_diff_token
+
+        assert (
+            submitted_token(
+                policy_overrides={
+                    "naic_number": "24260",
+                    "business_name": "",
+                    "effective_date": "2026-01-01",
+                },
+                collection_overrides=ReviewCollectionOverrides(drivers=payload["drivers"][::-1]),
+            )
+            == token
+        )
+        assert submitted_token(policy_overrides={"naic_number": ""}) != token
+        assert submitted_token(collection_overrides=ReviewCollectionOverrides(drivers=[])) != token
+        assert submitted_token(selected_duplicate_action="create_new") != token
+        # Existing interests are preserved on update and may change in another editor.
+        policy = uow.session.query(Policy).one()
+        policy.additional_interests.append(AdditionalInterest(name="Example Holder"))
+        uow.session.flush()
+        assert submitted_token() != token
+
+
 def test_gl_edits_change_the_existing_update_preview_and_confirmation(tmp_path):
     engine = init_db(str(tmp_path / "gl-confirm.db"))
     store = InMemoryArtifactStore()
@@ -2816,3 +2862,26 @@ def test_gl_edits_change_the_existing_update_preview_and_confirmation(tmp_path):
             row for row in edited.diff_rows if row.field == "general_liability.coverage_trigger"
         )
         assert (trigger.database_value, trigger.edited_value) == ("occurrence", "claims_made")
+        classified = service.build_review_with_submitted_values(
+            job_uuid,
+            product_extension_overrides={
+                "general_liability.classifications": [{"class_code": "12345"}]
+            },
+        )
+        assert classified.reviewed_diff_token != original.reviewed_diff_token
+        endorsed = service.build_review_with_submitted_values(
+            job_uuid,
+            product_extension_overrides={
+                "general_liability.endorsements": {"waiver_of_subrogation": False}
+            },
+        )
+        assert endorsed.reviewed_diff_token != original.reviewed_diff_token
+        with_coverage = service.build_review_with_submitted_values(
+            job_uuid,
+            collection_overrides=ReviewCollectionOverrides(
+                coverages=[
+                    {"coverage_code": "GL_OCCURRENCE", "limits": {"per_occurrence": 1000000}}
+                ]
+            ),
+        )
+        assert with_coverage.reviewed_diff_token != original.reviewed_diff_token

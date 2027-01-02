@@ -2689,6 +2689,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                     "insured_name": "Ada Lovelace",
                     "policy_number": "MATCH-EXACT-1",
                     "carrier_name": "Example Mutual",
+                    "naic_number": "24260",
                     "effective_date": "2026-01-01",
                     "expiration_date": "2027-01-01",
                     "premium": "1200",
@@ -2790,6 +2791,8 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
                 "reviewed_diff_token": _diff_token(review_text),
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
+                # Submit the displayed NAIC unchanged, without refreshing Differences.
+                "naic_number": "24260",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
@@ -2801,6 +2804,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         assert policy.customer_id == customer_id
         assert policy.account_id == account_id
         assert policy.premium == "1200"
+        assert policy.naic_number == "24260"
         assert uow.session.get(Account, account_id).display_name == "Existing account"
         assert uow.session.get(Customer, customer_id).full_name == "Ada Lovelace LLC"
         assert uow.session.query(Account).count() == 1
