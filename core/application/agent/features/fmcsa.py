@@ -224,7 +224,7 @@ def _match_filings(dot: str | None, mcs: set[str], legacy: list, motus: list) ->
             cancl_s = _date(g("cancl_effective_date"))[1] if src == "legacy" else None
             npol, nins = _npn(pol) or "", _norm_words(ins, _INS_DROP)
             use_n = bool(npol and npol != "NONE" and nins)
-            key = (nc, npol, nins, eff_s or "") if use_n else (nc, pol, eff_s, cancl_s, ins)
+            key = (nc, npol, nins, eff_s) if use_n else (nc, pol, ins, eff_s)
             # Legacy rows come first. Prefer a filed cancellation over its undated
             # duplicate, including when Motus also reports the same form.
             if key in seen and (not cancl_s or seen[key][1]["cancellation_filed"]):

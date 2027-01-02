@@ -431,7 +431,8 @@ def _prior_vehicle_policy(portfolio, policy: Policy, slot_versions: dict) -> Pol
             )
             .one_or_none()
         )
-        return prior or policy
+        if prior is not None:
+            return prior
     return policy
 
 

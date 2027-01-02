@@ -1575,6 +1575,7 @@
         },
         "page": {
           "default": 1,
+          "description": "Use page 1 with deal_ids.",
           "maximum": 50,
           "minimum": 1,
           "title": "Page",
@@ -2022,6 +2023,7 @@
         },
         "page": {
           "default": 1,
+          "description": "Page for a single query. Use 1 for a batch.",
           "maximum": 50,
           "minimum": 1,
           "title": "Page",
@@ -3057,6 +3059,7 @@
         },
         "page": {
           "default": 1,
+          "description": "Page for a single query. Use 1 for a batch.",
           "maximum": 50,
           "minimum": 1,
           "title": "Page",

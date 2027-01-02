@@ -1176,6 +1176,22 @@ def test_gl_anchored_reissue_uses_auto_sibling_for_vehicle_wording(world, downlo
         assert TRAILER_VIN in fields["Description"] and TRAILER_VIN in text
 
 
+@pytest.mark.parametrize("remaining_slot", ["auto", "ntl"])
+def test_prior_vehicle_policy_skips_deleted_higher_priority_source(world, remaining_slot):
+    from core.application.agent.features.coi import _prior_vehicle_policy
+    from core.application.portfolio import PortfolioService
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        lines = seed_lines(db, slots=("gl", remaining_slot))
+        sibling = lines[remaining_slot]
+        recorded = {
+            "physical_damage": [sibling.id + 1, 1],
+            remaining_slot: [sibling.id, sibling.version],
+        }
+        assert _prior_vehicle_policy(PortfolioService(db), lines["gl"], recorded) is sibling
+
+
 @pytest.mark.parametrize("change", ["renewed", "expired", "canceled"])
 def test_gl_reissue_regenerates_standard_wording_after_auto_becomes_ineligible(world, change):
     from datetime import timedelta

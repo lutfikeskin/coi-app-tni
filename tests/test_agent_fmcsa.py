@@ -2236,6 +2236,28 @@ def test_filings_distinguish_forms_and_keep_later_legacy_cancellation(tmp_path, 
     assert any("Cancellation filed" in alert for alert in carrier["alerts"])
 
 
+@pytest.mark.parametrize("cancel_first", [False, True])
+def test_filing_without_policy_number_keeps_legacy_cancellation(cancel_first):
+    from core.application.agent.features.fmcsa import _match_filings
+
+    legacy = [
+        _sample_filing(policy_no="NONE"),
+        _sample_filing(policy_no="NONE", cancl_effective_date="12/15/2026"),
+    ]
+    if cancel_first:
+        legacy.reverse()
+    motus = _sample_motus_filing(
+        "1234567",
+        mc="765432",
+        insurer="PROGRESSIVE COMMERCIAL",
+        policy_no="NONE",
+        effective_date="20260501",
+    )
+    (filing,) = _match_filings("1234567", set(), legacy, [motus])
+    assert filing["source"] == "legacy"
+    assert filing["cancellation_effective_date"] == "2026-12-15"
+
+
 def test_byte_limit_trimming_trims_history_first_and_never_drops_alerts(tmp_path, monkeypatch):
     dots = [str(3000000 + i) for i in range(6)]
     http = FakeFmcsaHttp(
