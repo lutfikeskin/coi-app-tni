@@ -309,7 +309,7 @@
   margin-bottom: 4px;
   font-size: .68rem;
 }
-.coi-alt .coi-holder-quickfill .coi-selected-value {
+.coi-alt .coi-holder-selection {
   margin-bottom: 6px;
 }
 .coi-alt .coi-selected-holders {
@@ -326,8 +326,7 @@
   padding: 4px 8px;
   border-radius: 6px;
 }
-.coi-alt .coi-add-holder-trigger,
-.coi-alt .coi-edit-holder-trigger {
+.coi-alt .coi-add-holder-trigger {
   margin-top: 10px;
 }
 

@@ -122,12 +122,20 @@ def test_single_bulk_switching_downloads_and_records_current_holders(
     engine, (policy_a, policy_b) = coi_switching_data
     page = admin_page
     page.goto(f"{base_url}/coi/create?policy_id={policy_a}")
+    edit = page.get_by_role("button", name="Edit holder in library")
+    expect(edit).to_have_count(0)
     first_src, first_pdf = _check_preview(
         page, lambda: _choose_holder(page, "Switch Holder A"), "Switch Insured A", "Switch Holder A"
     )
     _check_preview(
         page, lambda: _choose_holder(page, "Switch Holder B"), "Switch Insured A", "Switch Holder B"
     )
+    expect(edit).to_have_attribute("title", "Edit holder in library")
+    edit.press("Enter")
+    expect(page.locator("#edit-holder-name")).to_have_value("Switch Holder B")
+    page.locator("#edit-holder-address").fill("3 Example Way")
+    page.get_by_role("button", name="Save holder", exact=True).click()
+    expect(page.locator("#coi-selected-holder")).to_contain_text("3 Example Way")
     # Another render must not change bytes behind an earlier tab's PDF URL.
     assert page.request.get(first_src.split("#")[0]).body() == first_pdf
     _check_preview(
@@ -136,6 +144,7 @@ def test_single_bulk_switching_downloads_and_records_current_holders(
         "Switch Insured A",
         "Switch Holder B",
     )
+    expect(edit).to_have_count(0)
     _check_preview(
         page, lambda: _choose_holder(page, "Switch Holder A"), "Switch Insured A", "Switch Holder B"
     )
@@ -156,6 +165,7 @@ def test_single_bulk_switching_downloads_and_records_current_holders(
     )
     page.locator(".coi-clear-holders").click()
     expect(page.locator("#coi-selected-holder")).to_have_count(0)
+    expect(edit).to_have_count(0)
     expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
     _check_preview(
         page, lambda: _choose_holder(page, "Switch Holder C"), "Switch Insured A", "Switch Holder C"

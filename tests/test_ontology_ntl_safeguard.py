@@ -955,7 +955,7 @@ def test_flattened_certificate_fits_the_ntl_name_on_the_auto_other_line(label):
     try:
         page = doc[0]
         assert not list(page.widgets()), "the certificate should be flattened"
-        hits = page.search_for(label)
+        hits = page.search_for(label, clip=fitz.Rect(53, 432, 102, 444))
     finally:
         doc.close()
     # The name sits whole inside the auto section's "Other" line (x 54-101 on the form).

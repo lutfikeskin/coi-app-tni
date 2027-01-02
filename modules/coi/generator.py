@@ -363,15 +363,31 @@ def _load_field_map(mapping_path: str) -> dict[str, str]:
         return {}
 
 
-def _fill_template_pdf(template_path: str, fields: dict[str, str]) -> bytes:
+def _set_ntl_heading(page: pypdf.PageObject) -> None:
+    # Edit the ACORD 25 text run in place, retaining its embedded Arial Bold,
+    # spacing and baseline without painting over the grid or leaving hidden text.
+    contents = page.get_contents()
+    for operands, operator in contents.operations:
+        if operator == b"TJ" and operands[0][::2] == ["AUTOMOBILE ", "LIABILITY"]:
+            operands[0][0] = pypdf.generic.TextStringObject("NON-TRUCKING ")
+            page.replace_contents(contents)
+            return
+    raise ValueError("ACORD 25 Auto heading not found")
+
+
+def _fill_template_pdf(template_path: str, fields: dict[str, str], *, ntl_in_auto: bool) -> bytes:
     """Fill ACORD form fields with pypdf and return PDF bytes (not flattened)."""
     reader = pypdf.PdfReader(io.BytesIO(_load_template_bytes(template_path)))
     writer = pypdf.PdfWriter()
-    writer.add_page(reader.pages[0])
+    page = writer.add_page(reader.pages[0])
+    if ntl_in_auto:
+        _set_ntl_heading(page)
     if "/AcroForm" in reader.trailer["/Root"]:
         writer.root_object.update(
             {pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]}
         )
+        # The template names /ArialMT without defining that resource.
+        # Use core Helvetica for deterministic field appearances.
         for annotation_ref in writer.pages[0].get("/Annots", []):
             annotation = annotation_ref.get_object()
             appearance_owners = [annotation]
@@ -396,6 +412,7 @@ def _pdf_bytes_for_split_layout_fallback(
     fields: dict[str, str],
     plan: OtherPolicyLimitPlan,
     full_description: str,
+    ntl_in_auto: bool,
 ) -> bytes:
     """Restore cargo into Cargo_Limit and append reefer to description when fitz fails."""
     fallback_fields = dict(fields)
@@ -408,7 +425,7 @@ def _pdf_bytes_for_split_layout_fallback(
         if plan.fallback_reefer_description_line not in desc:
             desc = f"{desc}\n{plan.fallback_reefer_description_line}".strip()
         fallback_fields[desc_pdf_field] = desc
-    return _fill_template_pdf(template_path, fallback_fields)
+    return _fill_template_pdf(template_path, fallback_fields, ntl_in_auto=ntl_in_auto)
 
 
 def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
@@ -542,32 +559,6 @@ class COIGenerator:
             base_dir = os.path.dirname(os.path.abspath(__file__))
             mapping_path = os.path.join(base_dir, "mapping.json")
             field_map = _load_field_map(mapping_path)
-
-            reader = pypdf.PdfReader(io.BytesIO(_load_template_bytes(self.template_path)))
-            writer = pypdf.PdfWriter()
-
-            page = reader.pages[0]
-            writer.add_page(page)
-
-            # Preserve AcroForm so PDF fields remain writable.
-            if "/AcroForm" in reader.trailer["/Root"]:
-                writer.root_object.update(
-                    {pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]}
-                )
-                # The template names /ArialMT without defining that resource.
-                # Use the standard PDF Helvetica core font explicitly so pypdf
-                # creates deterministic appearances instead of warning/falling back.
-                for annotation_ref in writer.pages[0].get("/Annots", []):
-                    annotation = annotation_ref.get_object()
-                    appearance_owners = [annotation]
-                    if annotation.get("/Parent"):
-                        appearance_owners.append(annotation["/Parent"].get_object())
-                    for owner in appearance_owners:
-                        default_appearance = owner.get("/DA")
-                        if default_appearance and "/ArialMT" in str(default_appearance):
-                            owner[pypdf.generic.NameObject("/DA")] = pypdf.generic.TextStringObject(
-                                str(default_appearance).replace("/ArialMT", "/Helvetica")
-                            )
 
             def fmt_date(d):
                 if not d:
@@ -760,11 +751,9 @@ class COIGenerator:
                 if pdf_field_name:
                     fields[pdf_field_name] = val
 
-            writer.update_page_form_field_values(writer.pages[0], fields)
-
-            output_buffer = io.BytesIO()
-            writer.write(output_buffer)
-            filled_pdf_bytes = output_buffer.getvalue()
+            filled_pdf_bytes = _fill_template_pdf(
+                self.template_path, fields, ntl_in_auto=ntl_in_auto
+            )
 
             try:
                 import fitz
@@ -815,6 +804,7 @@ class COIGenerator:
                         fields=fields,
                         plan=other_policy_plan,
                         full_description=full_description,
+                        ntl_in_auto=ntl_in_auto,
                     )
                 return filled_pdf_bytes
             except Exception as e:
@@ -826,6 +816,7 @@ class COIGenerator:
                         fields=fields,
                         plan=other_policy_plan,
                         full_description=full_description,
+                        ntl_in_auto=ntl_in_auto,
                     )
                 return filled_pdf_bytes
 
