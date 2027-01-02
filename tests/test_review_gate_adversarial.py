@@ -2405,6 +2405,7 @@ def test_ca1_explicit_naic_clear_preserved_through_save_and_canonical_update(
                 idempotency_key="ca1-naic-save-restore",
                 duplicate_action="update_existing",
                 confirm_existing_update=True,
+                reviewed_diff_token=review_restore.reviewed_diff_token,
                 expected_draft_version=review_restore.draft_version,
                 expected_state_token=review_restore.review_state_token,
                 require_state_token=True,
@@ -2433,6 +2434,7 @@ def test_ca1_explicit_naic_clear_preserved_through_save_and_canonical_update(
                 duplicate_action="update_existing",
                 confirm_existing_update=True,
                 expected_draft_version=1,
+                reviewed_diff_token=draft_2.reviewed_diff_token,
                 expected_state_token=draft_2.review_state_token,
                 require_state_token=True,
             )

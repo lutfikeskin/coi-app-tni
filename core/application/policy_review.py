@@ -81,6 +81,7 @@ class ReviewSaveCommand:
     collections: ReviewCollectionOverrides | None = None
     duplicate_action: str | None = None
     confirm_existing_update: bool = False
+    reviewed_diff_token: str = ""
     review_identity: ReviewIdentityDecision | None = None
     confirm_customer_id: int | None = None
     deny_customer_match: bool = False
@@ -135,6 +136,7 @@ class PolicyReviewService:
                     collection_overrides=command.collections,
                     duplicate_action=command.duplicate_action,
                     confirm_existing_update=command.confirm_existing_update,
+                    reviewed_diff_token=command.reviewed_diff_token,
                     review_identity=identity,
                     commercial_owner_name=command.commercial_owner_name,
                     related_policy_id=command.related_policy_id,
@@ -166,7 +168,9 @@ class PolicyReviewService:
     def discard_draft(self, job_uuid: str):
         return self._jobs().discard_review_draft(job_uuid)
 
-    def preview(self, extraction_result: dict[str, Any]) -> PolicyReviewPreview:
+    def preview(
+        self, extraction_result: dict[str, Any], *, lock_existing: bool = False
+    ) -> PolicyReviewPreview:
         from core.application.policy_factory import prepare_extraction_candidate
 
         duplicate_info = self.queries.detect_duplicate_for_extraction(extraction_result)
@@ -175,6 +179,9 @@ class PolicyReviewService:
         if existing_id:
             existing_policy = self.queries.get_policy_by_id(existing_id)
             if existing_policy:
+                if lock_existing:
+                    # Hold the reviewed version through the projection write.
+                    self.session.refresh(existing_policy, with_for_update=True)
                 diff_preview = self.queries.preview_update_from_extraction(
                     existing_policy,
                     extraction_result,

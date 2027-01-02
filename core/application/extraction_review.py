@@ -1075,6 +1075,19 @@ def _diff_change_kind(old_display: str, new_display: str) -> str:
     return "changed"
 
 
+def _review_gl_fields(extensions: Mapping[str, Any]) -> dict[str, Any]:
+    """Use the editable GL fields, without exposing unrelated extraction metadata."""
+    values = {
+        name: extensions.get(f"general_liability.{name}")
+        for name in (*_GL_CHOICES, *_GL_TEXT_FIELDS, "deductible_or_sir_amount")
+    }
+    endorsements = extensions.get("general_liability.endorsements")
+    if isinstance(endorsements, Mapping):
+        for key in (*_GL_ENDORSEMENT_FLAG_KEYS, "form_numbers"):
+            values[key] = endorsements.get(key)
+    return values
+
+
 def build_diff_rows(
     preview: PolicyReviewPreview | None,
     *,
@@ -1148,6 +1161,26 @@ def build_diff_rows(
                 change_kind=kind,
             )
         )
+    # HistoryService compares projection columns and schedules. GL details
+    # live in the revision's product extensions instead.
+    before = _review_gl_fields(preview.diff_preview.get("current_product_extensions") or {})
+    after = _review_gl_fields((preview.prepared_candidate or {}).get("product_extensions") or {})
+    for key in sorted(before.keys() | after.keys()):
+        if before.get(key) == after.get(key):
+            continue
+        old_text = history_minimal_value(key, before.get(key))
+        new_text = history_minimal_value(key, after.get(key))
+        if old_text != new_text:
+            rows.append(
+                ExtractionReviewDiffRow(
+                    field=f"general_liability.{key}",
+                    label=f"General liability — {history_field_label(key)}",
+                    database_value=old_text,
+                    extracted_value=new_text,
+                    edited_value=new_text,
+                    change_kind=_diff_change_kind(old_text, new_text),
+                )
+            )
     return tuple(rows)
 
 

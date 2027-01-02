@@ -218,6 +218,7 @@
       }
     });
     rows.append(fragment);
+    rows.closest('[data-review-draft-autosave]')?.dispatchEvent(new Event('input', { bubbles: true }));
     rows.lastElementChild?.querySelector(focusSelector)?.focus();
   };
 
@@ -229,7 +230,7 @@
     const idx = siblingRows.indexOf(row);
     const nextRow = siblingRows[idx + 1] || siblingRows[idx - 1] || null;
     row.remove();
-    editor?.closest('#evaluation-corpus-review-form')?.dispatchEvent(new Event('input', { bubbles: true }));
+    editor?.closest('#evaluation-corpus-review-form, [data-review-draft-autosave]')?.dispatchEvent(new Event('input', { bubbles: true }));
     const target = nextRow?.querySelector(removeSelector)
       || nextRow?.querySelector('input, select, textarea, button')
       || editor?.querySelector(addSelector);

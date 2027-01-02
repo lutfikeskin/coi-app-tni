@@ -2381,6 +2381,12 @@ class PolicyQueryService:
             "prepared_candidate": normalized,
             "prepared_policy_id": existing_policy.id,
             "prepared_policy_version": existing_policy.version,
+            "prepared_revision_id": latest.id if latest else None,
+            "current_product_extensions": (
+                latest.canonical_snapshot.get("product_extensions") or {}
+                if latest and isinstance(latest.canonical_snapshot, dict)
+                else {}
+            ),
             "save_blocker": (
                 "This policy's history has not been initialized. An administrator must run the existing policy-history backfill before it can be updated."
                 if latest is None

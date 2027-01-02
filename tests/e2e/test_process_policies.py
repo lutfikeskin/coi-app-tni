@@ -712,3 +712,134 @@ def test_auto_coverage_copy_keeps_vehicle_assignment_explicit(admin_page, base_u
     expect(first).to_have_value(vins[0])
     expect(second).to_have_value(vins[1])
     expect(page.locator('[name="coverages.1.deductible"]')).to_have_value("2500")
+
+
+def test_laptop_upload_containment_and_batch_guard(admin_page, base_url):
+    page = admin_page
+    page.set_viewport_size({"width": 1024, "height": 768})
+    page.goto(f"{base_url}/policies/process")
+    expect(page.locator(".rail-collapse-toggle")).to_be_visible()
+    card = page.locator("#process-policies-upload")
+    start = card.get_by_role("button", name="Start Extraction")
+    expect(start).to_be_visible()
+    for opened in (False, True):
+        if opened:
+            card.locator("summary").click()
+        assert card.evaluate("""card => {
+            const form = card.querySelector("form");
+            const rect = card.getBoundingClientRect();
+            const queue = document.querySelector("#process-policies-queue").getBoundingClientRect();
+            return form.scrollWidth <= form.clientWidth &&
+                [...form.querySelectorAll(".upload-dropzone, input[type=file], details, summary, select, button[type=submit]")]
+                .filter(el => el.getClientRects().length).every(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.left >= rect.left && r.right <= rect.right &&
+                        (r.right <= queue.left || r.bottom <= queue.top);
+                });
+        }""")
+    card.locator("summary").click()
+    expect(start).to_be_disabled()
+    picker = card.locator("[data-upload-input]")
+    pdf = blank_pdf()
+    files = [
+        {"name": f"Policy-{n:02}.pdf", "mimeType": "application/pdf", "buffer": pdf}
+        for n in range(1, 12)
+    ]
+    picker.set_input_files(files)
+    expect(card.locator("[data-upload-summary]")).to_contain_text(
+        "11 files selected. Remove 1 to start (max 10)."
+    )
+    expect(start).to_be_disabled()
+    card.locator("[data-upload-remove]").first.click()
+    expect(start).to_be_enabled()
+    picker.set_input_files(
+        [files[0], {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"notes"}]
+    )
+    expect(card.locator("li").last).to_contain_text("Not a PDF")
+    expect(start).to_be_disabled()
+    picker.evaluate("""input => {
+        const transfer = new DataTransfer();
+        const size = Number(input.form.dataset.uploadMaxBytes) + 1;
+        transfer.items.add(new File([new Uint8Array(size)], 'large.pdf', {type: 'application/pdf'}));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+    }""")
+    expect(card.locator("li")).to_contain_text("Exceeds")
+    expect(start).to_be_disabled()
+    card.locator("[data-upload-clear]").click()
+    expect(start).to_be_disabled()
+
+
+def test_existing_update_requires_fresh_differences(admin_page, base_url, e2e_env):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from core.application.policy_review import PolicyReviewService
+    from core.database import Policy
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+
+    engine = create_engine(e2e_env["database_url"])
+    store = FileSystemArtifactStore(str(e2e_env["artifact_dir"]))
+    job_id, _ = _seed_user_and_job(engine, store, idempotency_key="e2e-live-diff")
+    number = "SYN-LIVE-DIFF"
+    payload = _saveable_payload(policy_number=number)
+    payload["coverages"] = []
+    payload["vehicles"] = [
+        {"vin": "1HGCM82633A004352", "make": "Demo", "model": "Test", "year": 2022}
+    ]
+    payload["policy"]["premium"] = "7200"
+    with Session(engine) as session:
+        assert PolicyReviewService(session).save_reviewed(payload).success
+    payload["policy"]["premium"] = "8450"
+    _execute_with_payload(engine, store, job_id, payload)
+
+    page = admin_page
+    page.set_viewport_size({"width": 1440, "height": 900})
+    path = f"{base_url}/policies/process/jobs/{job_id}"
+    page.goto(f"{path}/review")
+    confirm = page.locator("#confirm-existing-update")
+    save = page.get_by_role("button", name="Save to the Database")
+    save.click()
+    expect(page.locator(".update-confirmation")).to_have_class(re.compile("is-invalid"))
+    assert page.locator("#main-content").evaluate("el => el.scrollWidth <= el.clientWidth")
+    confirm.check()
+    premium = page.locator('input[name="premium"]')
+    expect(premium).to_have_value("8450")
+    with page.expect_response(f"{path}/review/draft") as draft:
+        premium.fill("9325")
+        expect(confirm).not_to_be_checked()
+    assert draft.value.status == 200
+    token = page.locator('input[name="reviewed_diff_token"]')
+    expect(token).to_have_value("")
+    page.get_by_role("button", name="View differences").click()
+    modal = page.get_by_role("dialog", name="Differences")
+    expect(modal).to_contain_text("9325")
+    expect(modal).not_to_contain_text("8450")
+    expect(premium).to_have_value("9325")
+    expect(confirm).not_to_be_checked()
+    expect(token).to_have_value(re.compile(".+"))
+    modal.get_by_role("button", name="Close differences").click()
+    confirm.check()
+    with page.expect_response(f"{path}/review/draft") as deleted:
+        page.locator("[data-remove-vehicle]").first.click()
+        expect(confirm).not_to_be_checked()
+        expect(token).to_have_value("")
+    assert deleted.value.status == 200
+    page.get_by_role("button", name="View differences").click()
+    expect(modal).to_contain_text("1 removed")
+    expect(modal).to_contain_text("9325")
+    modal.get_by_role("button", name="Close differences").click()
+    confirm.check()
+    with page.expect_response(f"{path}/save") as saved:
+        save.click()
+    assert saved.value.status == 303
+    with Session(engine) as session:
+        policy = session.query(Policy).filter_by(policy_number=number).one()
+        assert policy.premium == "9325"
+        assert not policy.vehicles
+    engine.dispose()

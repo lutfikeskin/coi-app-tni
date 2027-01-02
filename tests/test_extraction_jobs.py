@@ -122,7 +122,8 @@ def test_review_validation_highlights_source_vehicle_and_accepts_bundled_gl(tmp_
         assert 'href="#vehicle-0-vin"' in html
         assert 'id="vehicle-error-0-vin"' in html
         assert 'id="vehicle-error-1-vin"' not in html
-        assert "does not override errors" in html
+        assert "confirm_existing_update" not in html
+        assert "does not override errors" not in html
         with pytest.raises(ApplicationValidationError):
             _save_review_for_job(
                 uow.session,
@@ -215,6 +216,9 @@ def test_omitted_address_is_previewed_and_requires_confirmation(tmp_path):
             store,
             job_uuid,
             idempotency_key="address-confirmed",
+            reviewed_diff_token=_review_service(uow.session, store)
+            .get_review_for_job(job_uuid)
+            .reviewed_diff_token,
             confirm_existing_update=True,
         ).success
         uow.commit()
@@ -1213,6 +1217,9 @@ def test_update_failure_before_disposition_rolls_back_policy_and_revision(
                 store,
                 retry_job,
                 idempotency_key="atomic-update-retry-save",
+                reviewed_diff_token=_review_service(uow.session, store)
+                .get_review_for_job(retry_job)
+                .reviewed_diff_token,
                 confirm_existing_update=True,
             )
 
@@ -2779,3 +2786,33 @@ def test_save_review_rejects_missing_required_fields_before_db_write(tmp_path):
             _save_review_for_job(uow.session, store, job_end, idempotency_key="save-end")
         assert exc_end.value.error_code == "validation.required_fields"
         assert [err.field for err in exc_end.value.field_errors] == ["parent_policy_number"]
+
+
+def test_gl_edits_change_the_existing_update_preview_and_confirmation(tmp_path):
+    engine = init_db(str(tmp_path / "gl-confirm.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="gl-confirm")
+    payload = _saveable_payload()
+    payload["classification"]["policy_type"] = "general_liability"
+    payload["coverages"] = []
+    payload["product_data"] = {"general_liability": {"coverage_trigger": "occurrence"}}
+    with UnitOfWork(engine) as uow:
+        assert PolicyReviewService(uow.session).save_reviewed(payload, commit=False).success
+        uow.commit()
+    payload["policy"]["premium"] = "8450"
+    _execute_with_payload(engine, store, job_uuid, payload)
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        original = service.get_review_for_job(job_uuid)
+        edited = service.build_review_with_submitted_values(
+            job_uuid,
+            product_extension_overrides={"general_liability.coverage_trigger": "claims_made"},
+        )
+        assert (
+            original.reviewed_diff_token
+            and edited.reviewed_diff_token != original.reviewed_diff_token
+        )
+        trigger = next(
+            row for row in edited.diff_rows if row.field == "general_liability.coverage_trigger"
+        )
+        assert (trigger.database_value, trigger.edited_value) == ("occurrence", "claims_made")

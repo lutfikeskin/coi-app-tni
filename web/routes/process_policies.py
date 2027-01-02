@@ -99,6 +99,7 @@ _FORM_RESERVED = frozenset(
         "replace_legacy_limit_edits",
         "duplicate_action",
         "confirm_existing_update",
+        "reviewed_diff_token",
         "confirm_customer_id",
         "deny_customer_match",
         "commercial_owner_name",
@@ -1011,6 +1012,43 @@ def _oldest_pending_review_job_uuid(
         ).oldest_pending_review_job_uuid(exclude_job_uuid=exclude_job_uuid)
 
 
+@router.post("/policies/process/jobs/{job_uuid}/review/differences", response_class=HTMLResponse)
+async def process_policies_review_differences(
+    job_uuid: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+):
+    """Compare the live form, including unsaved rows and explicit empty collections."""
+    form = await request.form()
+    overrides = _policy_overrides_from_form(form)
+    collections = _collection_overrides_from_form(form)
+    extensions = validate_review_gl_details(submitted_review_gl_details(form))
+    action = _match_meta_from_form(form).get("duplicate_action")
+    with request.app.state.runtime.unit_of_work() as uow:
+        review = request.app.state.runtime.extraction_jobs(
+            uow.session, actor=context.actor
+        ).build_review_with_submitted_values(
+            job_uuid,
+            policy_overrides=overrides,
+            collection_overrides=collections,
+            product_extension_overrides=extensions,
+            selected_duplicate_action=str(action or ""),
+        )
+    if review is None:
+        raise ResourceNotFoundError("Extraction job was not found.")
+    if not review.can_save or form.get("expected_state_token") != review.review_state_token:
+        return Response(status_code=409)
+    if review.duplicate is None:
+        # The submitted edits could not be resolved into a valid candidate.
+        return Response(status_code=422)
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/process_policies_differences.html",
+        context={"review": present_process_policies_review(review), "live_preview": True},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/policies/process/jobs/{job_uuid}/save")
 async def process_policies_job_save(
     job_uuid: str,
@@ -1029,6 +1067,8 @@ async def process_policies_job_save(
     overrides = None
     collections = None
     submitted_gl = submitted_review_gl_details(form)
+    product_extensions = submitted_gl
+    duplicate_action = None
     related_policy_id, relationship_type = _relationship_from_form(form)
     confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
         "1",
@@ -1083,6 +1123,7 @@ async def process_policies_job_save(
                     product_extension_overrides=product_extensions,
                     duplicate_action=duplicate_action,
                     confirm_existing_update=confirm_existing_update,
+                    reviewed_diff_token=str(form.get("reviewed_diff_token") or "").strip(),
                     review_identity=ReviewIdentityDecision(
                         confirm_customer_id=int(confirm_customer_id)
                         if confirm_customer_id is not None
@@ -1108,7 +1149,8 @@ async def process_policies_job_save(
                 job_uuid,
                 policy_overrides=overrides,
                 collection_overrides=collections,
-                product_extension_overrides=submitted_gl,
+                product_extension_overrides=product_extensions,
+                selected_duplicate_action=duplicate_action or "",
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         status_code = (

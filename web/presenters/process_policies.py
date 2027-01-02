@@ -387,6 +387,7 @@ class ProcessPoliciesReviewView:
     draft_version: int = 0
     has_draft: bool = False
     review_state_token: str = ""
+    reviewed_diff_token: str = ""
     draft_action: str = ""
     draft_discard_action: str = ""
     draft_notice: str = ""
@@ -418,6 +419,10 @@ class ProcessPoliciesReviewView:
     rejected_coverages: tuple[ProcessPoliciesReviewRejectedCoverageView, ...] = ()
     gl_details: ProcessPoliciesReviewGlDetailsView | None = None
     hide_empty_auto_schedules: bool = False
+
+    @property
+    def requires_update_confirmation(self) -> bool:
+        return self.can_save and self.has_existing_policy and not self.is_noop_match
 
 
 def _fmt_dt(value) -> str:
@@ -1114,6 +1119,7 @@ def present_process_policies_review(
         draft_version=int(review.draft_version or 0),
         has_draft=bool(review.has_draft),
         review_state_token=review.review_state_token,
+        reviewed_diff_token=review.reviewed_diff_token,
         draft_action=f"/policies/process/jobs/{review.job_uuid}/review/draft",
         draft_discard_action=f"/policies/process/jobs/{review.job_uuid}/review/draft/discard",
         draft_notice=draft_notice,
