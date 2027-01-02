@@ -230,7 +230,9 @@
     const idx = siblingRows.indexOf(row);
     const nextRow = siblingRows[idx + 1] || siblingRows[idx - 1] || null;
     row.remove();
-    editor?.closest('#evaluation-corpus-review-form, [data-review-draft-autosave]')?.dispatchEvent(new Event('input', { bubbles: true }));
+    if (editor?.closest('#evaluation-corpus-review-form, [data-review-draft-autosave]')) {
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     const target = nextRow?.querySelector(removeSelector)
       || nextRow?.querySelector('input, select, textarea, button')
       || editor?.querySelector(addSelector);
@@ -326,6 +328,27 @@
         removeSelector: '[data-remove-coverage]',
         addSelector: '[data-add-coverage]',
       });
+      return;
+    }
+    const addClass = event.target.closest('[data-add-classification]');
+    const removeClass = event.target.closest('[data-remove-classification]');
+    if (addClass || removeClass) {
+      const options = {
+        editorSelector: '[data-classifications]',
+        removeSelector: '[data-remove-classification]',
+      };
+      if (addClass) {
+        addEditorRow({
+          ...options, addButton: addClass, templateSelector: '[data-classification-template]',
+          rowsSelector: '[data-classification-rows]', fieldPrefix: 'gl_classes',
+          idPrefix: 'gl-class', focusSelector: 'input', removeLabel: 'classification',
+        });
+      } else {
+        removeEditorRow({
+          ...options, removeButton: removeClass, rowSelector: '[data-classification-row]',
+          addSelector: '[data-add-classification]',
+        });
+      }
       return;
     }
     const addInterest = event.target.closest('[data-add-interest]');

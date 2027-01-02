@@ -54,6 +54,9 @@ def adapt_extraction_coverages(payload: dict) -> None:
     """Adapt a private extraction copy; never backfill an explicit replacement."""
     from policyextract.ontology.limits import derive_policy_limit_display
 
+    # Flat limits may synthesize a few coverage rows. They do not establish
+    # that the document supplied the full schedule.
+    payload.setdefault("_coverage_schedule_omitted", not payload.get("coverages"))
     validate_ingestion_amounts(payload)
     if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
         reconcile_flat_limits_into_coverages(payload)

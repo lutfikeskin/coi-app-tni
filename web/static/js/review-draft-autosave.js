@@ -170,6 +170,7 @@
         const note = form.querySelector('[data-confirmation-note]');
         if (note) note.hidden = !nextToken;
       }
+      form.querySelector('[data-review-save]').textContent = fresh.dataset.saveLabel;
       const count = trigger.querySelector('.review-diff-count');
       count.textContent = fresh.dataset.changeCount + ' changed';
       count.hidden = false;
@@ -195,6 +196,38 @@
     }
   });
 
+  // Rehydrate the candidate from the source plus actual edits, keeping the
+  // PDF viewer (and its current page) mounted while the mode changes.
+  const switchMode = async (form) => {
+    cancelPendingReviewDraftAutosave();
+    reviewSaveInProgress = true;
+    const panel = form.closest('.review-split-fields');
+    panel.inert = true;
+    try {
+      await inFlight;
+      if (!form.isConnected || form.dataset.conflict) return;
+      await htmx.ajax('POST', form.dataset.reviewDraftAction + '?refresh_mode=1', {
+        source: form,
+        target: '.review-split-fields',
+        select: '.review-split-fields',
+        swap: 'outerHTML',
+      });
+      const current = document.getElementById('process-policies-review-form');
+      if (!current || current === form) throw new Error();
+      const skip = document.getElementById('process-policies-skip-form');
+      if (skip) skip.elements.expected_state_token.value = current.elements.expected_state_token.value;
+      document.querySelector('[name="update_mode"]:checked')?.focus({preventScroll: true});
+    } catch {
+      const notice = document.getElementById('process-policies-draft-notice');
+      notice.hidden = false;
+      notice.textContent = 'Could not refresh the update mode. Reload this review before saving.';
+      freezeReview(form);
+    } finally {
+      panel.inert = false;
+      reviewSaveInProgress = false;
+    }
+  };
+
   const changed = (event) => {
     if (isReviewSaveOnlyControl(event.target)) {
       event.target.closest('.update-confirmation')?.classList.remove('is-invalid');
@@ -205,6 +238,21 @@
     if (!reviewDraftForm(form)) return;
     invalidateConfirmation(form);
     if (reviewSaveInProgress || form.dataset.conflict) return;
+    if (event.target.name === 'update_mode') {
+      if (event.type === 'change') switchMode(form);
+      return;
+    }
+    const edits = form.elements.edited_fields;
+    if (edits || event.target.closest('[data-classifications]')) {
+      // Hydrated database facts are not explicit replacements until edited.
+      const marker = event.target.closest('[data-classifications], .review-data-section')?.querySelector('[name$="_present"]');
+      if (marker) marker.value = '1';
+      if (edits && event.target.matches('[data-review-field-input]')) {
+        const names = new Set(edits.value.split(',').filter(Boolean));
+        names.add(event.target.name);
+        edits.value = [...names].join(',');
+      }
+    }
     const field = event.target.closest('[data-review-field]');
     const restore = field?.querySelector('[data-restore-field]');
     if (restore) {

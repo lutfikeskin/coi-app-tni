@@ -20,6 +20,7 @@ from core.application.identity_service import ReviewIdentityDecision
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY, EXISTING_POLICY_STATUSES
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
+from core.application.policy_update import UpdateMode
 from core.audit import AuditActor
 from core.database import Document
 from core.logger import logger
@@ -80,6 +81,7 @@ class ReviewSaveCommand:
     policy_overrides: Mapping[str, object] | None = None
     collections: ReviewCollectionOverrides | None = None
     duplicate_action: str | None = None
+    update_mode: UpdateMode | None = None
     confirm_existing_update: bool = False
     reviewed_diff_token: str = ""
     review_identity: ReviewIdentityDecision | None = None
@@ -135,6 +137,7 @@ class PolicyReviewService:
                     policy_overrides=command.policy_overrides,
                     collection_overrides=command.collections,
                     duplicate_action=command.duplicate_action,
+                    update_mode=command.update_mode,
                     confirm_existing_update=command.confirm_existing_update,
                     reviewed_diff_token=command.reviewed_diff_token,
                     review_identity=identity,
@@ -149,7 +152,9 @@ class PolicyReviewService:
         from core.application.extraction_review import resolve_review_edits
 
         source = prepare_single_policy_extraction(command.extraction_result)
-        resolved = resolve_review_edits(source, command.policy_overrides, command.collections)
+        resolved = resolve_review_edits(
+            source, command.policy_overrides, command.collections, update_mode=command.update_mode
+        )
         return self.save_reviewed(
             resolved,
             original_extraction_result=command.original_extraction_result or source,

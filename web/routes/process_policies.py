@@ -86,9 +86,17 @@ _COLLECTION_MARKERS = frozenset(
         "coverages_present",
         "interests_present",
         "gl_details_present",
+        "gl_classes_present",
     }
 )
-_COLLECTION_PREFIXES = ("vehicles.", "drivers.", "coverages.", "interests.", "gl_details.")
+_COLLECTION_PREFIXES = (
+    "vehicles.",
+    "drivers.",
+    "coverages.",
+    "interests.",
+    "gl_details.",
+    "gl_classes.",
+)
 _FORM_RESERVED = frozenset(
     {
         "_csrf",
@@ -98,6 +106,8 @@ _FORM_RESERVED = frozenset(
         "expected_state_token",
         "replace_legacy_limit_edits",
         "duplicate_action",
+        "update_mode",
+        "edited_fields",
         "confirm_existing_update",
         "reviewed_diff_token",
         "confirm_customer_id",
@@ -190,6 +200,8 @@ def _policy_overrides_from_form(
             continue
         if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
             unknown.append(name)
+            continue
+        if "edited_fields" in form and name not in str(form.get("edited_fields")).split(","):
             continue
         raw = form.get(name)
         overrides[name] = "" if raw is None else str(raw)
@@ -885,7 +897,11 @@ async def process_policies_job_review_draft(
     collections = None
     submitted_gl = submitted_review_gl_details(form)
     expected_state_token = str(form.get("expected_state_token") or "").strip()
-    autosave = is_htmx_request(request) and hx_target_id(request) == "process-policies-draft-notice"
+    autosave = (
+        is_htmx_request(request)
+        and hx_target_id(request) == "process-policies-draft-notice"
+        and not request.query_params.get("refresh_mode")
+    )
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
         overrides = _policy_overrides_from_form(form, ignore_htmx_autosave_internal_keys=True)
@@ -901,6 +917,7 @@ async def process_policies_job_review_draft(
                 expected_state_token=expected_state_token,
                 require_state_token=True,
                 include_preview=not autosave,
+                update_mode=form.get("update_mode"),
                 replace_legacy_limit_edits=str(form.get("replace_legacy_limit_edits") or "") == "1",
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
@@ -920,6 +937,7 @@ async def process_policies_job_review_draft(
                 policy_overrides=overrides,
                 collection_overrides=collections,
                 product_extension_overrides=submitted_gl,
+                update_mode=form.get("update_mode"),
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         return _review_page(
@@ -1033,6 +1051,7 @@ async def process_policies_review_differences(
             collection_overrides=collections,
             product_extension_overrides=extensions,
             selected_duplicate_action=str(action or ""),
+            update_mode=form.get("update_mode"),
         )
     if review is None:
         raise ResourceNotFoundError("Extraction job was not found.")
@@ -1122,6 +1141,7 @@ async def process_policies_job_save(
                     collection_overrides=collections,
                     product_extension_overrides=product_extensions,
                     duplicate_action=duplicate_action,
+                    update_mode=form.get("update_mode"),
                     confirm_existing_update=confirm_existing_update,
                     reviewed_diff_token=str(form.get("reviewed_diff_token") or "").strip(),
                     review_identity=ReviewIdentityDecision(
@@ -1151,6 +1171,7 @@ async def process_policies_job_save(
                 collection_overrides=collections,
                 product_extension_overrides=product_extensions,
                 selected_duplicate_action=duplicate_action or "",
+                update_mode=form.get("update_mode"),
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         status_code = (

@@ -219,6 +219,7 @@ def present_process_policies_decision(
     duplicate = review.duplicate if review is not None else None
     has_existing_policy = bool(duplicate and duplicate.has_existing_policy)
     is_noop_match = bool(duplicate and duplicate.is_noop)
+    destructive = bool(review and has_existing_policy and review.impact.destructive)
     if review is not None and review.unavailable_reason:
         unavailable_reason = review.unavailable_reason
     elif status == JobStatus.SUCCEEDED and not review_available and not disposed:
@@ -230,6 +231,10 @@ def present_process_policies_decision(
         completion_warning = ""
     elif system_review_disposition != "PASS":
         completion_warning = " ".join(system_reason_labels) or DEFAULT_SYSTEM_REASON_LABEL
+    elif destructive:
+        completion_warning = "Review removals or lower coverage limits before updating this policy."
+    elif review is not None and has_existing_policy and review.update_lock_reason:
+        completion_warning = review.update_lock_reason
     elif review is not None and has_existing_policy and not is_noop_match:
         completion_warning = (
             "This policy already exists in the database. Saving will update the existing record."
@@ -265,6 +270,7 @@ def present_process_policies_decision(
             review is not None
             and review.can_save
             and not review.has_draft
+            and not destructive
             and system_review_disposition == "PASS"
             and not review.rejected_coverages
         ),
@@ -275,15 +281,14 @@ def present_process_policies_decision(
         draft_version=draft_version,
         fast_save_state_token=fast_save_state_token,
         has_existing_policy=has_existing_policy,
-        requires_update_confirmation=bool(
-            review is not None and has_existing_policy and not is_noop_match and review.can_save
-        ),
+        requires_update_confirmation=bool(destructive and review.can_save),
         is_noop_match=is_noop_match,
         completion_message=(
             "Extraction passed deterministic checks. Save the extracted policy now or review it first."
             if review is not None
             and review.can_save
             and not review.has_draft
+            and not destructive
             and system_review_disposition == "PASS"
             else "Continue reviewing your saved draft."
             if review is not None and review.has_draft

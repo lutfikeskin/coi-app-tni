@@ -17,6 +17,7 @@ from core.application.policy_normalization import (
     reconcile_flat_limits_into_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
+from core.application.policy_update import UpdateMode, hydrate_scalars, hydrate_update
 from core.collection_compare import normalize_driver_record
 from core.coverage_persistence import append_coverage_from_dict, norm_vin
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
@@ -98,7 +99,15 @@ def normalize_policy_data(
                 }
             )
         elif isinstance(row, dict) and (row.get("vin") or row.get("make")):
-            vehicles.append(normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa))
+            vehicle = normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa)
+            if "vehicles" in extraction_result.get("_review_collections", ()):
+                # Normalization must not restore fields explicitly cleared in Review.
+                for key in ("gvw", "chassis", "body", "type"):
+                    if key in row and row[key] is None:
+                        vehicle[key] = None
+                        if key == "type":
+                            vehicle["vehicle_type"] = None
+            vehicles.append(vehicle)
     raw_drivers = extraction_result.get("drivers", [])
     drivers = [
         normalize_driver_record(row)
@@ -132,7 +141,12 @@ def normalize_policy_data(
     return normalized
 
 
-def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
+def prepare_extraction_candidate(
+    extraction_result: dict,
+    existing: Policy | None = None,
+    *,
+    update_mode: UpdateMode | None = None,
+) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
     from core.canonical_policy.adapters import content_to_policy_projection
     from policyextract.model.from_payload import (
@@ -146,6 +160,10 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     raw_explicit_naic = _raw_explicit_naic(source_policy)
     has_malformed_explicit_naic = is_malformed_explicit_naic(raw_explicit_naic)
     normalize_ingestion_dates(source_policy)
+    if existing is not None:
+        if update_mode is not None:
+            source["update_mode"] = update_mode
+        hydrate_scalars(source, existing)
     adapt_extraction_coverages(source)
     assign_sole_vehicle(source.get("coverages"), source.get("vehicles"))
     normalized = normalize_policy_data(source, skip_nhtsa=True, reconcile_limits=False)
@@ -155,15 +173,13 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
         merged_extensions.update(copy.deepcopy(explicit_extensions))
     normalized["product_extensions"] = merged_extensions
     if existing is not None:
-        normalized["additional_interests"] = [
-            {"name": row.name, "address": row.address, "interest_type": row.interest_type}
-            for row in existing.additional_interests
-        ]
+        hydrate_update(source, existing, normalized)
+        adapt_extraction_coverages({**normalized, "_coverage_edits_resolved": True})
     # Raw extraction can omit the code or return null. An operator-cleared
     # review carries the submitted empty string until canonical projection.
     if source_policy.get("naic_number") is None:
         normalized["policy"]["naic_number"] = raw_explicit_naic
-        normalize_policy_naic_fields(normalized["policy"], existing)
+        normalize_policy_naic_fields(normalized["policy"])
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
     if has_malformed_explicit_naic:

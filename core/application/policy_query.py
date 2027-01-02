@@ -71,7 +71,7 @@ from core.canonical_policy import (
     canonical_snapshot_hash,
     snapshot_from_dict,
 )
-from core.collection_compare import policy_collection_payload
+from core.collection_compare import policy_collection_payload, update_impact
 from core.contact_points import normalize_email, normalize_phone
 from core.database import (
     Account,
@@ -2377,6 +2377,7 @@ class PolicyQueryService:
             "is_changed": is_changed,
             "changes": changes,
             "collection_changes": collection_changes,
+            "impact": update_impact(changes),
             "current_payload": policy_collection_payload(existing_policy),
             "canonical_candidate": canonical_candidate,
             "prepared_candidate": normalized,

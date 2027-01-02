@@ -1,4 +1,3 @@
-import json
 from datetime import datetime
 from typing import ClassVar
 
@@ -11,6 +10,7 @@ from .collection_compare import (
     additional_interest_compare_sig,
     coverage_compare_sig,
     driver_compare_sig,
+    stored_product_extensions,
     vehicle_compare_sig,
 )
 from .database import Policy
@@ -36,6 +36,7 @@ class HistoryService:
         "insured_city": "insured_city",
         "insured_state_code": "insured_state_code",
         "insured_zip": "insured_zip",
+        "state": "state",
         "financial_responsibility_name": "financial_responsibility_name",
         "policy_type": "policy_type",
         "account_type": "account_type",
@@ -166,23 +167,16 @@ class HistoryService:
                 if limit_change["field"] not in existing_fields:
                     changes.append(limit_change)
 
-        is_changed = len(changes) > 0
-        if "extraction_extras" in new_data:
-            new_extras = new_data.get("extraction_extras") or "{}"
-            old_extras = policy.extraction_extras or "{}"
-            try:
-                new_parsed = (
-                    json.loads(new_extras) if isinstance(new_extras, str) else new_extras or {}
+        if "product_extensions" in new_data or "extraction_extras" in new_data:
+            before = stored_product_extensions(policy.extraction_extras)
+            after = (
+                (new_data.get("product_extensions") or {})
+                if "product_extensions" in new_data
+                else stored_product_extensions(new_data.get("extraction_extras"))
+            )
+            if before != after:
+                changes.append(
+                    {"field": "product_extensions", "old_value": before, "new_value": after}
                 )
-                old_parsed = (
-                    json.loads(old_extras) if isinstance(old_extras, str) else old_extras or {}
-                )
-                if (new_parsed or {}).get("product_extensions") != (old_parsed or {}).get(
-                    "product_extensions"
-                ):
-                    is_changed = True
-            except (json.JSONDecodeError, TypeError):
-                if new_extras != old_extras:
-                    is_changed = True
 
-        return is_changed, changes, collection_changes
+        return bool(changes), changes, collection_changes

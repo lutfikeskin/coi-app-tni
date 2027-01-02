@@ -9,7 +9,7 @@
   </div>
   {% if job.completion_warning %}
   <div class="form-notice {% if job.system_review_disposition != 'PASS' or job.requires_update_confirmation %}notice-warning{% else %}notice-success{% endif %}" role="{% if job.system_review_disposition != 'PASS' %}alert{% else %}status{% endif %}">
-    <strong>{% if job.system_review_disposition == 'BLOCK' %}Needs correction{% elif job.system_review_disposition == 'REVIEW' %}Check extracted details{% elif job.requires_update_confirmation %}Existing policy found{% else %}Already up to date{% endif %}</strong>
+    <strong>{% if job.system_review_disposition == 'BLOCK' %}Needs correction{% elif job.system_review_disposition == 'REVIEW' %}Check extracted details{% elif job.has_existing_policy and not job.is_noop_match %}Existing policy found{% else %}Already up to date{% endif %}</strong>
     {% if job.system_review_disposition != 'PASS' and job.system_reason_labels %}
     <ul>
       {% for label in job.system_reason_labels %}

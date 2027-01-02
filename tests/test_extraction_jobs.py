@@ -189,7 +189,7 @@ def test_review_preserves_structured_coverage_edit_or_deletion(tmp_path, amount)
         )
 
 
-def test_omitted_address_is_previewed_and_requires_confirmation(tmp_path):
+def test_omitted_address_is_preserved_without_confirmation(tmp_path):
     engine = init_db(str(tmp_path / "replacement-confirm.db"))
     store = InMemoryArtifactStore()
     job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="address-create")
@@ -205,26 +205,16 @@ def test_omitted_address_is_previewed_and_requires_confirmation(tmp_path):
     _execute_with_payload(engine, store, job_uuid, payload)
     with UnitOfWork(engine) as uow:
         preview = PolicyReviewService(uow.session, actor=_actor()).preview(payload)
-        assert preview.diff_preview["is_changed"]
-        assert "insured_address" in {change["field"] for change in preview.diff_preview["changes"]}
-        with pytest.raises(ApplicationValidationError, match="confirm"):
-            _save_review_for_job(
-                uow.session, store, job_uuid, idempotency_key="address-unconfirmed"
-            )
-        assert uow.session.query(Policy).one().insured_address == "123 Test Street"
+        assert not preview.diff_preview["is_changed"]
+        assert "insured_address" not in {
+            change["field"] for change in preview.diff_preview["changes"]
+        }
         assert _save_review_for_job(
-            uow.session,
-            store,
-            job_uuid,
-            idempotency_key="address-confirmed",
-            reviewed_diff_token=_review_service(uow.session, store)
-            .get_review_for_job(job_uuid)
-            .reviewed_diff_token,
-            confirm_existing_update=True,
+            uow.session, store, job_uuid, idempotency_key="address-preserved"
         ).success
         uow.commit()
     with UnitOfWork(engine) as uow:
-        assert uow.session.query(Policy).one().insured_address is None
+        assert uow.session.query(Policy).one().insured_address == "123 Test Street"
         preview = PolicyReviewService(uow.session, actor=_actor()).preview(payload)
         assert not preview.diff_preview["is_changed"]
 

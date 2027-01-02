@@ -34,7 +34,14 @@ from core.application.policy_collection_edits import (
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
-from core.collection_compare import coverage_identity, coverage_record_from_row
+from core.application.policy_update import CLASSIFICATIONS, UpdateMode, checked_update_mode
+from core.collection_compare import (
+    UpdateImpact,
+    coverage_identity,
+    coverage_record_from_row,
+    limit_reductions,
+    row_deltas,
+)
 from policyextract._util.naic import is_blank_naic, resolve_naic_number
 from policyextract.ontology.registry import COVERAGE_REGISTRY
 from policyextract.validation import (
@@ -74,6 +81,8 @@ _POLICY_FIELD_KEYS = (
 REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_name", "Insured name", "text"),
     ("business_name", "Business name", "text"),
+    ("financial_responsibility_name", "Financial responsibility", "text"),
+    ("state", "Policy state", "text"),
     ("policy_number", "Policy number", "text"),
     ("carrier_name", "Carrier", "text"),
     ("underwriter_name", "Underwriter", "text"),
@@ -173,13 +182,15 @@ def apply_policy_overrides(
     if "naic_number" not in overrides:
         policy["naic_number"] = (
             resolve_naic_number(
-                carrier_name=policy.get("carrier_name"),
-                underwriter_name=policy.get("underwriter_name"),
+                carrier_name=overrides.get("carrier_name", policy.get("carrier_name")),
+                underwriter_name=overrides.get("underwriter_name", policy.get("underwriter_name")),
             )
             or ""
             if is_blank_naic(raw)
             else raw
         )
+    merged["_review_policy_fields"] = list(overrides)
+    merged["_review_omitted_naic"] = "naic_number" not in overrides and is_blank_naic(raw)
     policy.update(overrides)
     if "naic" in policy or ("naic_number" in overrides and overrides.get("naic_number")):
         policy["naic"] = policy.get("naic_number")
@@ -326,7 +337,17 @@ def parse_review_collection_overrides(
         drivers=None if drivers is None else drivers.normalized,
         coverages=None if coverages is None else coverages.normalized,
         interests=None if interests is None else interests.normalized,
-        vehicle_drafts=[] if vehicles is None else vehicles.drafts,
+        vehicle_drafts=(
+            vehicles.drafts
+            if vehicles is not None
+            else [
+                {"vin": value}
+                for key, value in items
+                if key.startswith("vehicles.") and key.endswith(".vin")
+            ]
+            if coverages is not None
+            else []
+        ),
         driver_drafts=[] if drivers is None else drivers.drafts,
         coverage_drafts=[] if coverages is None else coverages.drafts,
         interest_drafts=[] if interests is None else interests.drafts,
@@ -379,8 +400,19 @@ _GL_ENDORSEMENT_FLAG_KEYS = (
 
 def submitted_review_gl_details(form: Mapping[str, Any]) -> dict[str, Any] | None:
     """Keep editable GL values for redisplay, including invalid input and cleared fields."""
+    classes = {}
+    if form.get("gl_classes_present") == "1":
+        rows = {}
+        for name, value in form.items():
+            match = re.fullmatch(
+                r"gl_classes\.([0-9]{1,4})\.(class_code|description|premium_basis|exposure|location_number)",
+                name,
+            )
+            if match:
+                rows.setdefault(int(match[1]), {})[match[2]] = str(value).strip() or None
+        classes[CLASSIFICATIONS] = [row for _, row in sorted(rows.items()) if any(row.values())]
     if str(form.get("gl_details_present") or "").strip() != "1":
-        return None
+        return classes or None
 
     def value(field: str) -> str:
         return str(form.get(f"gl_details.{field}") or "").strip()
@@ -396,7 +428,7 @@ def submitted_review_gl_details(form: Mapping[str, Any]) -> dict[str, Any] | Non
         },
         "form_numbers": value("endorsement_form_numbers"),
     }
-    return submitted
+    return {**submitted, **classes}
 
 
 def validate_review_gl_details(submitted: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -404,6 +436,17 @@ def validate_review_gl_details(submitted: Mapping[str, Any] | None) -> dict[str,
     if submitted is None:
         return None
     overrides = dict(submitted)
+    if any(
+        len(value or "") > _MAX_OVERRIDE_CHARS
+        for row in submitted.get(CLASSIFICATIONS, [])
+        for value in row.values()
+    ):
+        raise ApplicationValidationError(
+            "A General Liability classification field is too long.",
+            error_code=INVALID_GL_DETAILS_ERROR_CODE,
+        )
+    if "general_liability.endorsements" not in overrides:
+        return overrides
     field_errors: list[FieldError] = []
     for field, (allowed, label) in _GL_CHOICES.items():
         key = f"general_liability.{field}"
@@ -508,6 +551,9 @@ def resolve_review_edits(
     policy_overrides: Mapping[str, str] | None = None,
     collections: ReviewCollectionOverrides | None = None,
     product_extension_overrides: Mapping[str, Any] | None = None,
+    *,
+    update_mode: UpdateMode | None = None,
+    source_reason_codes: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Apply edits to one private copy, then derive summaries from coverage rows."""
     from core.application.policy_normalization import adapt_extraction_coverages
@@ -517,6 +563,14 @@ def resolve_review_edits(
     if collections is not None:
         raise_collection_validation_error(collections)
     merged = apply_policy_overrides(payload, policy_overrides)
+    merged["update_mode"] = checked_update_mode(update_mode)
+    merged["_source_reason_codes"] = source_reason_codes
+    merged["_review_collections"] = [
+        "additional_interests" if key == "interests" else key
+        for key in ("vehicles", "drivers", "coverages", "interests")
+        if collections is not None and getattr(collections, key) is not None
+    ]
+    merged["_review_extension_overrides"] = dict(product_extension_overrides or {})
     # The driver editor also accepts legacy rows with only a name.
     for driver in merged.get("drivers") or []:
         if isinstance(driver, dict) and not driver.get("full_name") and driver.get("name"):
@@ -778,6 +832,7 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset(
         "policy_type",
         "endorsement",
         "policy_data_source",
+        "update_mode",
         "coi_summary",
         "message",
         "_extraction_run_id",
@@ -1110,23 +1165,25 @@ def _diff_change_kind(old_display: str, new_display: str) -> str:
     return "changed"
 
 
-def _review_gl_fields(extensions: Mapping[str, Any]) -> dict[str, Any]:
-    """Use the editable GL fields, without exposing unrelated extraction metadata."""
-    values = {
-        name: extensions.get(f"general_liability.{name}")
-        for name in (*_GL_CHOICES, *_GL_TEXT_FIELDS, "deductible_or_sir_amount")
-    }
-    endorsements = extensions.get("general_liability.endorsements")
-    if isinstance(endorsements, Mapping):
-        for key in (*_GL_ENDORSEMENT_FLAG_KEYS, "form_numbers"):
-            values[key] = endorsements.get(key)
-    return values
+def _extension_changes(before, after):
+    for key in sorted(before.keys() | after.keys()):
+        old, new = before.get(key), after.get(key)
+        if old == new:
+            continue
+        if key == "general_liability.endorsements":
+            old, new = old or {}, new or {}
+            for flag in sorted(old.keys() | new.keys()):
+                if old.get(flag) != new.get(flag):
+                    yield f"general_liability.{flag}", old.get(flag), new.get(flag)
+        else:
+            yield key, old, new
 
 
 def build_diff_rows(
     preview: PolicyReviewPreview | None,
     *,
     edited_policy: Mapping[str, Any] | None = None,
+    limit: int | None = 80,
 ) -> tuple[ExtractionReviewDiffRow, ...]:
     if preview is None or not isinstance(preview.diff_preview, dict):
         return ()
@@ -1141,11 +1198,20 @@ def build_diff_rows(
         hide_in_minimal,
         history_field_label,
         history_minimal_value,
-        review_collection_changes,
+        review_collection_pair,
     )
 
     rows: list[ExtractionReviewDiffRow] = []
-    for change in changes[:80]:
+
+    def append_schedule(field, before_rows, after_rows):
+        for old, new in row_deltas(field, before_rows or [], after_rows or []):
+            label, before, after = review_collection_pair(field, old, new)
+            kind = "removed" if new is None else "added" if old is None else "changed"
+            if field == "coverages" and limit_reductions(old, new):
+                kind = "reduced"
+            rows.append(ExtractionReviewDiffRow(field, label, before, after, after, kind))
+
+    for change in changes:
         if not isinstance(change, dict):
             continue
         field = str(change.get("field") or "").strip()
@@ -1155,16 +1221,19 @@ def build_diff_rows(
             continue
         old_value = change.get("old_value")
         new_value = change.get("new_value")
-        if field in {"vehicles", "coverages"}:
-            for label, before, after in review_collection_changes(field, old_value, new_value):
+        if field in {"vehicles", "coverages", "drivers", "additional_interests"}:
+            append_schedule(field, old_value, new_value)
+            continue
+        if field == "product_extensions":
+            for key, old, new in _extension_changes(old_value, new_value):
+                if key == CLASSIFICATIONS:
+                    append_schedule(key, old, new)
+                    continue
+                label = " — ".join(history_field_label(piece) for piece in key.split("."))
+                before, after = history_minimal_value(key, old), history_minimal_value(key, new)
                 rows.append(
                     ExtractionReviewDiffRow(
-                        field=field,
-                        label=label,
-                        database_value=before,
-                        extracted_value=after,
-                        edited_value=after,
-                        change_kind=_diff_change_kind(before, after),
+                        key, label, before, after, after, _diff_change_kind(before, after)
                     )
                 )
             continue
@@ -1196,27 +1265,8 @@ def build_diff_rows(
                 change_kind=kind,
             )
         )
-    # HistoryService compares projection columns and schedules. GL details
-    # live in the revision's product extensions instead.
-    before = _review_gl_fields(preview.diff_preview.get("current_product_extensions") or {})
-    after = _review_gl_fields((preview.prepared_candidate or {}).get("product_extensions") or {})
-    for key in sorted(before.keys() | after.keys()):
-        if before.get(key) == after.get(key):
-            continue
-        old_text = history_minimal_value(key, before.get(key))
-        new_text = history_minimal_value(key, after.get(key))
-        if old_text != new_text:
-            rows.append(
-                ExtractionReviewDiffRow(
-                    field=f"general_liability.{key}",
-                    label=f"General liability — {history_field_label(key)}",
-                    database_value=old_text,
-                    extracted_value=new_text,
-                    edited_value=new_text,
-                    change_kind=_diff_change_kind(old_text, new_text),
-                )
-            )
-    return tuple(rows)
+    rows.sort(key=lambda row: row.change_kind not in {"removed", "reduced"})
+    return tuple(rows[:limit])
 
 
 def build_customer_match_summary(
@@ -1336,7 +1386,7 @@ def _gl_details_from_payload(
     classifications_raw = extensions.get("general_liability.classifications")
     classifications: list[ExtractionReviewGlClassification] = []
     if isinstance(classifications_raw, (list, tuple)):
-        for row in classifications_raw[:40]:
+        for row in classifications_raw:
             if not isinstance(row, Mapping):
                 continue
             classifications.append(
@@ -1588,7 +1638,11 @@ def build_extraction_review_read(
         confidence_filter=confidence_filter,
     )
     low_confidence_count, medium_confidence_count = _confidence_counts(editable_policy_fields)
-    diff_rows = build_diff_rows(preview, edited_policy=policy)
+    candidate = (
+        (preview.prepared_candidate or {}) if preview and preview.has_existing_policy else {}
+    )
+    diff = (preview.diff_preview or {}) if preview and preview.has_existing_policy else {}
+    diff_rows = build_diff_rows(preview, edited_policy=candidate.get("policy", policy), limit=None)
     selected_action = (selected_duplicate_action or "").strip()
     if not selected_action and preview is not None:
         selected_action = str(preview.duplicate_action or "")
@@ -1647,7 +1701,12 @@ def build_extraction_review_read(
         medium_confidence_count=medium_confidence_count,
         confidence_filter=confidence_filter,
         customer_match=customer_match,
-        diff_rows=diff_rows,
+        diff_rows=diff_rows[:80],
+        diff_count=len(diff_rows),
+        impact=diff.get("impact", UpdateImpact()),
+        update_mode=candidate.get("update_mode"),
+        update_lock_reason=candidate.get("update_lock_reason", ""),
+        update_notices=tuple(candidate.get("update_notices", ())),
         related_policies=related_policies,
         selected_duplicate_action=selected_action,
         gl_details=gl_details,

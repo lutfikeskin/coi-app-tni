@@ -99,6 +99,7 @@ from core.application.pdf_upload import (
 )
 from core.application.policy_factory import is_malformed_explicit_naic
 from core.application.policy_review import PolicyReviewPreview, PolicyReviewService
+from core.application.policy_update import UpdateMode, checked_update_mode
 from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
@@ -188,6 +189,7 @@ _ALLOWED_REVIEW_DRAFT_KEYS = frozenset(
         "collection_flags",
         "match_meta",
         "product_extension_overrides",
+        "update_mode",
         *_DRAFT_ROWS_BY_COLLECTION.values(),
     }
 )
@@ -203,6 +205,7 @@ def _validate_review_draft_payload(payload: object) -> dict:
         not isinstance(payload, dict)
         or not payload
         or not payload.keys() <= _ALLOWED_REVIEW_DRAFT_KEYS
+        or payload.get("update_mode") not in (None, "merge", "replace_schedules")
     ):
         raise invalid
     overrides = payload.get("policy_overrides", {})
@@ -239,6 +242,7 @@ def _reviewed_diff_token(preview: PolicyReviewPreview | None, action: str | None
     canonical = json.dumps(
         {
             "action": action or preview.duplicate_action,
+            "update_mode": preview.prepared_candidate.get("update_mode"),
             "policy_id": diff["prepared_policy_id"],
             "version": diff["prepared_policy_version"],
             "revision_id": diff["prepared_revision_id"],
@@ -718,6 +722,7 @@ class JobReviewSaveCommand:
     collection_overrides: ReviewCollectionOverrides | None = None
     product_extension_overrides: Mapping[str, object] | None = None
     duplicate_action: str | None = None
+    update_mode: UpdateMode | None = None
     confirm_existing_update: bool = False
     reviewed_diff_token: str = ""
     review_identity: ReviewIdentityDecision | None = None
@@ -1870,6 +1875,7 @@ class ExtractionJobService:
         submitted_collections: ReviewCollectionOverrides | None = None,
         submitted_product_extensions: Mapping[str, object] | None = None,
         selected_duplicate_action: str = "",
+        update_mode: UpdateMode | None = None,
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         caller_in_tx = self.session.in_transaction()
@@ -2008,6 +2014,7 @@ class ExtractionJobService:
             submitted_collections=submitted_collections,
             submitted_product_extensions=submitted_product_extensions,
             selected_duplicate_action=selected_duplicate_action,
+            update_mode=update_mode,
             policy_field_errors=policy_field_errors,
             has_source_document=has_source_document,
             document_href=document_href,
@@ -2116,6 +2123,7 @@ class ExtractionJobService:
         require_state_token: bool = False,
         include_preview: bool = True,
         replace_legacy_limit_edits: bool = False,
+        update_mode: UpdateMode | None = None,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
         product_extension_overrides: Mapping[str, object] | None = None,
@@ -2203,8 +2211,8 @@ class ExtractionJobService:
                 collection_overrides,
             )
             policy_overrides = overrides
-        if policy_overrides is None and isinstance(prior_draft.get("policy_overrides"), dict):
-            overrides = normalize_policy_overrides(prior_draft.get("policy_overrides") or {})
+        if not replace_legacy_limit_edits:
+            overrides = normalize_policy_overrides({**prior_overrides, **overrides})
 
         # A partial post replaces only the collections present in that post.
         flags = dict(prior_draft.get("collection_flags", {}))
@@ -2216,6 +2224,11 @@ class ExtractionJobService:
             "collection_flags": flags,
             "match_meta": {**prior_draft.get("match_meta", {}), **(match_meta or {})},
         }
+        mode = checked_update_mode(
+            update_mode if update_mode is not None else prior_draft.get("update_mode")
+        )
+        if mode:
+            draft_payload["update_mode"] = mode
         if merged_ext_overrides:
             draft_payload["product_extension_overrides"] = merged_ext_overrides
         for key, rows_key in _DRAFT_ROWS_BY_COLLECTION.items():
@@ -2225,6 +2238,14 @@ class ExtractionJobService:
             else:
                 flags.setdefault(key, False)
                 draft_payload[rows_key] = prior_draft.get(rows_key, [])
+        # Coverage validation needs the rendered VIN choices even when the
+        # vehicle schedule itself was untouched and remains mode-dependent.
+        if (
+            collection_overrides
+            and collection_overrides.coverages is not None
+            and not flags["vehicles"]
+        ):
+            draft_payload["vehicle_drafts"] = collection_overrides.vehicle_drafts
         new_version = current_version + 1
         draft_body = json.dumps(draft_payload, ensure_ascii=True, default=str).encode("utf-8")
         new_storage_key, stored = self._put_review_draft_bytes(
@@ -2404,6 +2425,7 @@ class ExtractionJobService:
             collection_overrides=command.collection_overrides,
             product_extension_overrides=command.product_extension_overrides,
             duplicate_action=command.duplicate_action,
+            update_mode=command.update_mode,
             confirm_existing_update=command.confirm_existing_update,
             reviewed_diff_token=command.reviewed_diff_token,
             confirm_customer_id=identity.confirm_customer_id,
@@ -2427,6 +2449,7 @@ class ExtractionJobService:
         collection_overrides: ReviewCollectionOverrides | None = None,
         product_extension_overrides: Mapping[str, object] | None = None,
         duplicate_action: str | None = None,
+        update_mode: UpdateMode | None = None,
         confirm_existing_update: bool = False,
         reviewed_diff_token: str = "",
         confirm_customer_id: int | None = None,
@@ -2455,6 +2478,7 @@ class ExtractionJobService:
         # B1: Fast-save MUST strictly reject any submitted field overrides/edits.
         if require_pass and (
             bool(policy_overrides)
+            or update_mode is not None
             or collection_overrides is not None
             or product_extension_overrides is not None
         ):
@@ -2566,11 +2590,16 @@ class ExtractionJobService:
         if isinstance(product_extension_overrides, Mapping):
             merged_ext_overrides.update(dict(product_extension_overrides))
 
+        source_review = self._system_review_for(locked_summary, original)
         reviewed = resolve_review_edits(
             artifact,
             merged_policy,
             merged_collections,
             product_extension_overrides=merged_ext_overrides or None,
+            update_mode=update_mode
+            if update_mode is not None
+            else (draft or {}).get("update_mode"),
+            source_reason_codes=source_review.reason_codes,
         )
 
         match_meta = draft.get("match_meta") if isinstance(draft, dict) else None
@@ -2622,12 +2651,14 @@ class ExtractionJobService:
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed, lock_existing=True)
 
+        needs_confirmation = preview.has_existing_policy and (
+            not preview.diff_preview or preview.diff_preview["impact"].destructive
+        )
         # B1 + M1 + H2: Validate the EXACT merged candidate immediately before persistence.
         if require_pass:
             _display_rejected, total_unresolved_rejected, _indexed = _inspect_rejected_coverages(
                 original
             )
-            source_review = self._system_review_for(locked_summary, original)
             candidate_review, _fresh_validation = _evaluate_candidate_system_review(
                 source_payload=original,
                 source_review=source_review,
@@ -2635,7 +2666,11 @@ class ExtractionJobService:
                 prepared_candidate=preview.prepared_candidate,
                 explicit_override_naic=explicit_override_naic,
             )
-            if candidate_review.disposition != "PASS" or total_unresolved_rejected > 0:
+            if (
+                needs_confirmation
+                or candidate_review.disposition != "PASS"
+                or total_unresolved_rejected > 0
+            ):
                 raise ApplicationValidationError(
                     "This extraction requires review before it can be saved from the queue.",
                     field_errors=(FieldError("save_mode", "Open review before saving."),),
@@ -2645,11 +2680,9 @@ class ExtractionJobService:
         _validate_required_save_fields(reviewed)
 
         current_diff_token = _reviewed_diff_token(preview, action)
-        needs_confirmation = preview.has_existing_policy and (
-            not preview.diff_preview or preview.diff_preview["is_changed"]
-        )
         if (
-            (needs_confirmation and (not confirm_existing_update or not reviewed_diff_token))
+            (needs_confirmation and not confirm_existing_update)
+            or (confirm_existing_update and not reviewed_diff_token)
             or (reviewed_diff_token and reviewed_diff_token != current_diff_token)
             or (preview.has_existing_policy and related_policy_id and relationship_type)
         ):
@@ -2964,6 +2997,7 @@ class ExtractionJobService:
         document_href: str | None = None,
         original_data: Mapping | None = None,
         selected_duplicate_action: str = "",
+        update_mode: UpdateMode | None = None,
         confirm_customer_id: int | None = None,
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
@@ -3063,14 +3097,25 @@ class ExtractionJobService:
                 final_policy_overrides,
                 final_collections,
                 product_extension_overrides=final_ext_overrides or None,
+                update_mode=update_mode
+                if update_mode is not None
+                else (draft or {}).get("update_mode"),
+                source_reason_codes=source_review.reason_codes,
             )
             # Show the vehicle the save will use, so errors land on the right row.
             assign_sole_vehicle(hydrated.get("coverages"), hydrated.get("vehicles"))
             preview = review_svc.preview(flatten_reviewed_coi_summary(hydrated))
             if preview.has_existing_policy:
-                hydrated["additional_interests"] = preview.prepared_candidate[
-                    "additional_interests"
-                ]
+                candidate = preview.prepared_candidate
+                for kind in (
+                    "vehicles",
+                    "drivers",
+                    "coverages",
+                    "additional_interests",
+                    "product_extensions",
+                ):
+                    hydrated[kind] = candidate[kind]
+                hydrated["policy"].update(candidate["policy"])
             from core.application.policy_normalization import requires_review_correction
 
             system_review, validation = _evaluate_candidate_system_review(
@@ -3174,12 +3219,23 @@ class ExtractionJobService:
             related_policies=related,
             selected_duplicate_action=draft_duplicate_action,
         )
+        # A failed save can redisplay edits before they reached autosave.
+        # Keep their authority markers on a retry, including empty schedules.
+        edited_fields = list(final_policy_overrides)
+        if final_collections:
+            edited_fields.extend(
+                key
+                for key in _DRAFT_ROWS_BY_COLLECTION
+                if getattr(final_collections, key) is not None
+            )
+        if "general_liability.classifications" in final_ext_overrides:
+            edited_fields.append("gl_classes")
+        if "general_liability.endorsements" in final_ext_overrides:
+            edited_fields.append("gl_details")
         return replace(
             read,
+            edited_fields=tuple(edited_fields),
             reviewed_diff_token=_reviewed_diff_token(preview, read.selected_duplicate_action),
-            interest_editor=None
-            if preview and preview.has_existing_policy
-            else read.interest_editor,
             legacy_limit_edits=legacy_limit_edits,
             can_save=read.can_save and not legacy_limit_edits,
             rejected_coverages=rejected_coverages,
@@ -3193,6 +3249,7 @@ class ExtractionJobService:
         collection_overrides: ReviewCollectionOverrides | None = None,
         product_extension_overrides: Mapping[str, object] | None = None,
         selected_duplicate_action: str = "",
+        update_mode: UpdateMode | None = None,
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         """Rebuild review UI preserving submitted values (409/422 paths)."""
@@ -3210,6 +3267,7 @@ class ExtractionJobService:
             submitted_collections=collection_overrides,
             submitted_product_extensions=product_extension_overrides,
             selected_duplicate_action=selected_duplicate_action,
+            update_mode=update_mode,
             policy_field_errors=policy_field_errors,
         )
 
