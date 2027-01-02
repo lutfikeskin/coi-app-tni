@@ -67,6 +67,12 @@ def test_luna_defaults_and_reasoning_validation():
         AgentSettings.from_env({"AGENT_MODEL": "claude-haiku-5-5"})
 
 
+def test_model_prefix_check_ignores_case_and_preserves_model_id():
+    with pytest.raises(ValueError, match="AGENT_PROVIDER=openai"):
+        AgentSettings.from_env({"AGENT_PROVIDER": "gemini", "AGENT_MODEL": "GPT-6-LUNA"})
+    assert AgentSettings.from_env({"AGENT_MODEL": "GPT-6-LUNA"}).model == "GPT-6-LUNA"
+
+
 @pytest.fixture
 def bot_env(production_env):
     production_env.update(

@@ -78,7 +78,7 @@ class AgentSettings:
         if not model and provider == defaults.provider:
             model = defaults.model
         for prefix, owner in (("gpt-", "openai"), ("gemini-", "gemini"), ("claude-", "anthropic")):
-            if model.startswith(prefix) and provider != owner:
+            if model.lower().startswith(prefix) and provider != owner:
                 raise ValueError(
                     f"AGENT_MODEL starting with {prefix} requires AGENT_PROVIDER={owner}"
                 )

@@ -406,7 +406,8 @@ def test_one_admin_cannot_read_another_admins_conversation(app_env):
         client.__exit__(None, None, None)
 
 
-def test_assistant_admin_page_manages_skills(app_env):
+def test_assistant_admin_page_manages_skills(app_env, monkeypatch):
+    monkeypatch.delenv("AGENT_PROVIDER", raising=False)
     engine, _ = app_env
     admin = _user(engine, "admin")
     operator = _user(engine, "operator")
@@ -422,6 +423,7 @@ def test_assistant_admin_page_manages_skills(app_env):
             uow.commit()
         page = client.get("/admin/assistant")
         assert page.status_code == 200
+        assert "<dt>Provider</dt><dd>OpenAI</dd>" in page.text
         assert "Tokens charged" in page.text
         assert "<dt>Tokens charged</dt><dd>1,234</dd>" in page.text
         assert "daily limit" in page.text
