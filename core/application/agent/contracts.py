@@ -91,7 +91,7 @@ class ToolResult:
     evidence: Sequence[Evidence] = ()
     status: str = "ok"
     has_more: bool = False
-    page: int = 1
+    page: int | None = None
     limitations: Sequence[str] = ()
     action: PreparedAction | None = None
 

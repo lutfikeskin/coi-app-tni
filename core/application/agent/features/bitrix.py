@@ -2508,7 +2508,7 @@ class OpenActivitiesInput(ToolInput):
         "Also count the matching activities per person, such as overdue tasks per CCM, among Bitrix's active staff and the people this application knows.",
         False,
     )
-    page: int = Field(default=1, ge=1, le=50)
+    page: int = Field(default=1, ge=1, le=50, description="Use page 1 with deal_ids.")
     limit: int = Field(default=10, ge=1, le=DEAL_LIST_LIMIT)
 
     @field_validator("responsible")
@@ -2520,6 +2520,8 @@ class OpenActivitiesInput(ToolInput):
     def _window(self):
         if self.deal_id is not None and self.deal_ids is not None:
             raise ValueError("Give deal_id or deal_ids, not both.")
+        if self.deal_ids is not None and self.page != 1:
+            raise ValueError("Use page 1 with deal_ids. To page through results, use one deal_id.")
         if self.overdue_only and self.due_within_days is not None:
             raise ValueError(
                 "Do not combine overdue_only with due_within_days: due_within_days already includes overdue activities (use due_within_days alone for overdue plus upcoming), use overdue_only alone for all overdue activities, or combine overdue_only with due_from/due_to for activities missed in a date range."

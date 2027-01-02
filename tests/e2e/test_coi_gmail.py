@@ -241,6 +241,21 @@ def test_gmail_validation_error_stays_beside_working_form(gmail_browser_app):
     assert calls == []
 
 
+def test_stale_gmail_preview_swaps_conflict_into_form(gmail_browser_app):
+    page, origin, policy_id, calls, _errors = gmail_browser_app
+    page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
+    expect(page.locator("#create-coi-preview-panel iframe")).to_be_visible()
+    _edit(page, "#insured-name", "Keep this edited name")
+    page.locator('[name="preview_fingerprint"]').evaluate("input => input.value = 'stale'")
+    with page.expect_response(re.compile(r"/coi/create/generate$")) as generated:
+        page.get_by_role("button", name="Gmail Draft", exact=True).click()
+    assert generated.value.status == 409
+    assert generated.value.headers["content-type"].startswith("text/html")
+    expect(page.locator('#create-coi-gmail-results [role="alert"]')).to_contain_text("Reload")
+    expect(page.locator("#insured-name")).to_have_value("Keep this edited name")
+    assert calls == []
+
+
 def test_job_page_draft_opens_new_tab_and_updates_panel(gmail_browser_app):
     page, origin, policy_id, calls, errors = gmail_browser_app
     page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")

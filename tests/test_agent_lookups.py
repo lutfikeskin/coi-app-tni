@@ -440,6 +440,7 @@ def test_policy_search_list_caps_oversized_results_within_byte_limit(world):
     assert data["returned"] + data["omitted"] == 30
     assert data["found"] + data["not_found"] == data["returned"]
     assert outcome.envelope["has_more"] is True
+    assert outcome.envelope["next_page"] is None
     assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 24_576
     kept_ids = {p["policy_id"] for row in data["results"] for p in row["policies"]}
     assert {ev["id"] for ev in outcome.envelope["evidence"]} == kept_ids
@@ -450,6 +451,7 @@ def test_policy_search_list_caps_oversized_results_within_byte_limit(world):
     [
         {},
         {"query": "9300217157", "queries": ["9300217157"]},
+        {"queries": ["9300217157"], "page": 2},
         {"queries": []},
         {"queries": [f"P{n:03d}" for n in range(31)]},
         {"queries": ["9300217157", "   "]},
@@ -571,6 +573,7 @@ def test_customer_search_list_caps_oversized_results_within_byte_limit(world):
     assert data["omitted"] > 0
     assert data["returned"] + data["omitted"] == 30
     assert outcome.envelope["has_more"] is True
+    assert outcome.envelope["next_page"] is None
     assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 16_384
     kept_ids = {c["customer_id"] for row in data["results"] for c in row["customers"]}
     assert {ev["id"] for ev in outcome.envelope["evidence"]} == kept_ids
@@ -581,6 +584,7 @@ def test_customer_search_list_caps_oversized_results_within_byte_limit(world):
     [
         {},
         {"query": "Rebber", "queries": ["Rebber"]},
+        {"queries": ["Rebber"], "page": 2},
         {"queries": []},
         {"queries": [f"Cust{n:02d}" for n in range(31)]},
         {"queries": ["Rebber", "   "]},

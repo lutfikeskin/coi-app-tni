@@ -1,5 +1,5 @@
 {% if not partial %}{% extends "shell/base.html" if signed_in else "auth/base.html" %}{% endif %}
-{% block title %}{{ page_title }} · Truckers National{% endblock %}
+{% block title %}{% if not partial %}{{ page_title }} · Truckers National{% endif %}{% endblock %}
 {% block content %}
 <section class="{{ 'record-section' if signed_in else 'auth-panel' }}" role="alert">
   <p class="page-kicker">Error {{ status }}</p>

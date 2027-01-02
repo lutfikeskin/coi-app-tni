@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import parse_qsl
 
 import pytest
 from playwright.sync_api import expect
@@ -75,9 +76,17 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
         admin_page.get_by_role("button", name="Save revised draft").click()
     assert revised.value.status == 200
     expect(admin_page.locator("form[data-review-draft-autosave]")).to_have_count(1)
+    form = admin_page.locator("#process-policies-review-form")
+    expected = {
+        name: form.locator(f'[name="{name}"]').input_value()
+        for name in ("_csrf", "expected_state_token")
+    }
     with admin_page.expect_response(re.compile(r"/review/draft/discard$")) as discarded:
         admin_page.get_by_role("button", name="Discard draft", exact=True).click()
     assert discarded.value.status == 200
+    fields = parse_qsl(discarded.value.request.post_data, keep_blank_values=True)
+    assert sorted(name for name, _ in fields) == sorted(expected)
+    assert dict(fields) == expected
     expect(admin_page.locator('input[name="insured_name"]')).to_be_visible()
     expect(admin_page.get_by_role("button", name="Save to the Database")).to_be_visible()
     expect(admin_page.get_by_role("button", name="Remove entire review")).to_be_visible()

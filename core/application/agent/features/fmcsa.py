@@ -224,8 +224,10 @@ def _match_filings(dot: str | None, mcs: set[str], legacy: list, motus: list) ->
             cancl_s = _date(g("cancl_effective_date"))[1] if src == "legacy" else None
             npol, nins = _npn(pol) or "", _norm_words(ins, _INS_DROP)
             use_n = bool(npol and npol != "NONE" and nins)
-            key = (npol, nins, eff_s or "") if use_n else (nc, pol, eff_s, cancl_s, ins)
-            if key in seen:
+            key = (nc, npol, nins, eff_s) if use_n else (nc, pol, ins, eff_s)
+            # Legacy rows come first. Prefer a filed cancellation over its undated
+            # duplicate, including when Motus also reports the same form.
+            if key in seen and (not cancl_s or seen[key][1]["cancellation_filed"]):
                 continue
             trans, _ = _date(g("trans_date"))
             t = _MOTUS_INS_TYPES.get(str(g("ins_type_code") or "").strip())
@@ -526,7 +528,7 @@ def _fetch_fmcsa(client, mode: str, args: FmcsaCarrierInput, dots: list[str], mc
                 any_ok, primary_ok = True, primary_ok or not ft
                 prefix_hit = prefix_hit or (not ft and bool(data[src]))
             except _fmcsa.FmcsaApiError as exc:
-                if ft and primary_ok:
+                if ft and src == "authority" and primary_ok:
                     fb_errs.append(src)
                 else:
                     errors.setdefault(src, str(exc))
@@ -535,14 +537,15 @@ def _fetch_fmcsa(client, mode: str, args: FmcsaCarrierInput, dots: list[str], mc
             hist_dots = _uniq(d for d, _ in am_ids if d)[:lim_b]
             hist_mcs = _uniq(m for d, m in am_ids if not d and m)[:lim_b]
             for src in _AM:
-                if src not in errors and src not in fb_errs:
+                # A full-text timeout need not prevent a lookup by the other source's IDs.
+                if src not in errors:
                     _pull(src, hist_dots, hist_mcs)
     else:
         for src in _AM:
             _pull(src, dots, mcs)
         am_ids = [_row_ids(r) for r in (*data["authority"], *data["motus_carrier"])]
         hist_dots = _uniq([*dots, *(d for d, _ in am_ids if d)])
-        seen_m = {m for _, m in am_ids if m}
+        seen_m = {m for d, m in am_ids if d and m} - {m for d, m in am_ids if not d and m}
         hist_mcs, pure_mc = (mcs if not dots else [m for m in mcs if m not in seen_m]), not dots
     if not only_att:
         for src in ("filings", "motus_filings", "revocations"):
@@ -618,16 +621,18 @@ def _run_remote(runtime, tid: int, today: date, args: FmcsaCarrierInput, local) 
                 "No carrier found under that name; try searching by USDOT or MC number, "
                 "or a different legal or DBA name."
             ]
-            if fb_errs:
+            if "authority" in fb_errs:
                 lims.append(
-                    f"Broader full-text name search did not finish on {fb_names}; "
-                    "only prefix matches were checked."
+                    f"Broader full-text name search did not finish on {fb_names}. "
+                    "Only prefix matches were checked for legacy L&I."
                 )
             if not primary_ok:
                 lims.append(
                     "FMCSA legacy name search (6eyk-hxee) is unavailable right now; "
                     "Motus checked with no match."
                 )
+        if "motus_carrier" in errors:
+            lims.append("Motus carrier name search is unavailable right now.")
         out = {"query_mode": mode, "data_as_of": as_of, "returned": 0, "carriers": []}
         return _c.ToolResult(data=out, evidence=base_ev, limitations=lims)
     groups, found_dots, found_mcs = _merge_groups(raw_data, dots, mcs)

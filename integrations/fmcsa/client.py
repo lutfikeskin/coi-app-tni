@@ -239,8 +239,9 @@ class FmcsaClient:
             cl = str(hdrs.get("Content-Length") or "") if hasattr(hdrs, "get") else ""
             if cl.isdigit() and int(cl) > MAX_RESPONSE_BYTES:
                 raise FmcsaApiError(size_err)
-            ic, body = getattr(resp, "iter_content", None), getattr(resp, "content", None)
+            ic = getattr(resp, "iter_content", None)
             if (chunks := ic(chunk_size=65536) if callable(ic) else None) is None:
+                body = getattr(resp, "content", None)
                 if not isinstance(body, (bytes, bytearray)):
                     return resp.json()
                 chunks = [body]
