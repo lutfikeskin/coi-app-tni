@@ -1285,6 +1285,29 @@ def test_filings_without_census_row_are_shown_under_mc_not_dropped(tmp_path, mon
     assert pol_carrier["filings"][0]["policy_number"] == "NL-504352"
 
 
+@pytest.mark.parametrize("motus_has_dot", [False, True])
+def test_mixed_policy_ids_keep_history_for_dotless_authority(tmp_path, monkeypatch, motus_has_dot):
+    http = FakeFmcsaHttp(
+        carriers=[_sample_carrier("", mc="1700002")],
+        motus_carriers=[_sample_motus_carrier()] if motus_has_dot else [],
+        filings=[_sample_filing("", mc="1700002")],
+        motus_filings=[_sample_motus_filing("")],
+        revocations=[_sample_revocation("")],
+    )
+    engine, ids, ctx, _, executor = _make_world(tmp_path, monkeypatch, http)
+    with get_session(engine) as db:
+        db.get(Policy, ids["auto"]).extraction_extras = json.dumps({"dot_number": "1234567"})
+        db.get(Policy, ids["cargo"]).extraction_extras = json.dumps({"mc_number": "1700002"})
+        db.commit()
+    out = executor.execute(
+        "fmcsa_carrier", {"policy_ids": [ids["auto"], ids["cargo"]]}, context=ctx, allowed=ALL_TOOLS
+    )
+    assert out.status == "ok", out.envelope
+    carrier = next(c for c in out.envelope["data"]["carriers"] if c["dot_number"] is None)
+    assert {f["source"] for f in carrier["filings"]} == {"legacy", "motus"}
+    assert carrier["revocations"][0]["docket"] == "MC-1700002"
+
+
 def test_single_carrier_filings_are_not_artificially_capped_at_10(tmp_path, monkeypatch):
     filings = [
         _sample_filing(
@@ -1441,6 +1464,10 @@ def test_streaming_response_stops_at_max_response_bytes_without_reading_rest():
 
     class _StreamingBigResponse:
         status_code = 200
+
+        @property
+        def content(self):
+            pytest.fail("Reading Response.content buffers the entire stream")
 
         def __init__(self) -> None:
             self.headers: dict[str, str] = {}
@@ -1632,6 +1659,32 @@ def test_name_search_normalization_prefix_first_q_fallback_and_honest_reporting(
         "name search is unavailable" in note.lower() for note in unavailable.envelope["limitations"]
     )
     assert not any(CENSUS_DATASET_ID in r["url"] for r in http_all_429.requests)
+
+
+def test_name_search_recovers_authority_by_motus_dot_after_fulltext_timeout(tmp_path, monkeypatch):
+    http = FakeFmcsaHttp(
+        carriers=[_sample_carrier("7654321", mc="1700002", legal_name="OLD NAME LLC")],
+        motus_carriers=[_sample_motus_carrier()],
+        q_errors={CARRIER_DATASET_ID: requests.Timeout()},
+    )
+    _, _, ctx, _, executor = _make_world(tmp_path, monkeypatch, http)
+    out = executor.execute("fmcsa_carrier", {"name": "Samplehaul"}, context=ctx, allowed=ALL_TOOLS)
+    assert out.status == "ok", out.envelope
+    (carrier,) = out.envelope["data"]["carriers"]
+    assert carrier["dockets"][0]["common_status"] == "Active"
+    assert out.envelope["data"]["data_as_of"]["authority"] is not None
+    assert any("full-text" in note and "legacy" in note for note in out.envelope["limitations"])
+
+
+def test_name_search_reports_motus_timeout_without_claiming_prefix_search(tmp_path, monkeypatch):
+    http = FakeFmcsaHttp(q_errors={MOTUS_CARRIER_DATASET_ID: requests.Timeout()})
+    _, _, ctx, _, executor = _make_world(tmp_path, monkeypatch, http)
+    out = executor.execute("fmcsa_carrier", {"name": "Samplehaul"}, context=ctx, allowed=ALL_TOOLS)
+    assert out.status == "ok", out.envelope
+    assert out.envelope["data"]["data_as_of"]["motus_carrier"] is None
+    notes = out.envelope["limitations"]
+    assert any("Motus" in note and "unavailable" in note for note in notes)
+    assert not any("prefix" in note for note in notes)
 
 
 def test_partial_answer_when_sources_429_and_clean_failure_when_all_fail(tmp_path, monkeypatch):
@@ -2149,6 +2202,38 @@ def test_filings_dedupe_across_legacy_and_motus_and_partial_on_oos_429(tmp_path,
     assert carrier["filings"][1]["cancellation_filed"] is True
     assert out.envelope["data"]["data_as_of"]["oos"] is None
     assert any("out-of-service" in note.lower() for note in out.envelope["limitations"])
+
+
+def test_filings_distinguish_forms_and_keep_later_legacy_cancellation(tmp_path, monkeypatch):
+    http = FakeFmcsaHttp(
+        carriers=[_sample_carrier()],
+        filings=[
+            _sample_filing(),
+            _sample_filing(cancl_effective_date="12/15/2026"),
+            _sample_filing(form_code="34"),
+        ],
+        motus_filings=[
+            _sample_motus_filing(
+                "1234567",
+                mc="765432",
+                insurer="Progressive Commercial Insurance Co.",
+                policy_no="9300-217157",
+                effective_date="20260501",
+            )
+        ],
+    )
+    _, _, ctx, _, executor = _make_world(tmp_path, monkeypatch, http)
+    out = executor.execute(
+        "fmcsa_carrier", {"dot_numbers": ["1234567"]}, context=ctx, allowed=ALL_TOOLS
+    )
+    assert out.status == "ok", out.envelope
+    (carrier,) = out.envelope["data"]["carriers"]
+    assert carrier["filings_total"] == 2
+    assert {f["form_code"]: f["cancellation_effective_date"] for f in carrier["filings"]} == {
+        "91X": "2026-12-15",
+        "34": None,
+    }
+    assert any("Cancellation filed" in alert for alert in carrier["alerts"])
 
 
 def test_byte_limit_trimming_trims_history_first_and_never_drops_alerts(tmp_path, monkeypatch):

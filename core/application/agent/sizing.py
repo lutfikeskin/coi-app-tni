@@ -33,7 +33,7 @@ def json_bytes(value: Any) -> int:
 
 def envelope_bytes(result: ToolResult, *, has_page: bool = False, mask_vins: bool = False) -> int:
     """Exact UTF-8 JSON byte size of ``ToolExecutor._envelope`` for ``result``."""
-    np = result.page + 1 if result.has_more and has_page else None
+    np = result.page + 1 if result.has_more and has_page and result.page is not None else None
     ev = [i.as_dict() for i in result.evidence]
     env: dict[str, Any] = {
         "schema_version": 1,
@@ -123,10 +123,10 @@ def fit_paged_result(
     ev_fn: Callable,
     more: bool,
     what_hint: tuple[str, str],
-    page: int = 0,
+    page: int | None = None,
 ) -> ToolResult:
     what, hint = what_hint
-    has_page = page > 0
+    has_page = page is not None
 
     def _build(kept: list[dict], om: int) -> ToolResult:
         note = omitted_note(om, len(items), what, len(kept), hint) if om else ""
@@ -141,9 +141,7 @@ def fit_paged_result(
                 key: kept,
                 **({"omitted": om} if om else {}),
             }
-        return ToolResult(
-            data, ev_fn(kept), has_more=more or bool(om), page=page or 1, limitations=lims
-        )
+        return ToolResult(data, ev_fn(kept), has_more=more or bool(om), page=page, limitations=lims)
 
     return fit_list_result(items, _build, byte_limit, has_page=has_page)[0]
 
@@ -190,6 +188,18 @@ class BatchSearchInput(ToolInput):
     def _validate_search(self) -> BatchSearchInput:
         if (self.query is None) == (self.queries is None):
             raise ValueError("Give exactly one of query or queries.")
+        return self
+
+
+class PagedSearchInput(BatchSearchInput):
+    page: int = Field(1, ge=1, le=50, description="Page for a single query. Use 1 for a batch.")
+
+    @model_validator(mode="after")
+    def _validate_page(self) -> PagedSearchInput:
+        if self.queries is not None and self.page != 1:
+            raise ValueError(
+                "Use page 1 with queries. To page through results, use a single query."
+            )
         return self
 
 

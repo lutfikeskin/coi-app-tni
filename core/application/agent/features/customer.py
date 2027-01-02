@@ -48,7 +48,7 @@ def _customer_row(row: Customer) -> dict[str, Any]:
     }
 
 
-class CustomerSearchInput(sizing.BatchSearchInput):
+class CustomerSearchInput(sizing.PagedSearchInput):
     query: str | None = Field(
         None,
         min_length=1,
@@ -64,7 +64,6 @@ class CustomerSearchInput(sizing.BatchSearchInput):
     include_without_policies: bool = Field(
         False, description="Also return customers that have no policies."
     )
-    page: int = Field(1, ge=1, le=50)
     limit: int = Field(10, ge=1, le=25)
 
 

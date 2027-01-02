@@ -207,10 +207,12 @@ class ToolExecutor:
             "data": result.data,
             "evidence": list(evidence),
             "has_more": result.has_more,
-            # Only a tool that takes a page can be asked for the next one.
+            # A paged tool may also return a non-pageable batch.
             "next_page": (
                 result.page + 1
-                if result.has_more and "page" in spec.input_model.model_fields
+                if result.has_more
+                and result.page is not None
+                and "page" in spec.input_model.model_fields
                 else None
             ),
         }

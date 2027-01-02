@@ -658,7 +658,13 @@ def test_customer_url_rechecks_every_version_and_expiration(portfolio):
         with UnitOfWork(engine) as uow:
             uow.session.get(Policy, gid).version += 1
             uow.commit()
-        assert client.post("/coi/create/generate", data=form).status_code == 409
+        for mode in ("single", "bulk"):
+            response = client.post(
+                "/coi/create/generate", data={**form, "mode": mode, "delivery_action": "download"}
+            )
+            assert response.status_code == 409
+            assert response.headers["content-type"].startswith("text/html")
+            assert "<html" in response.text and "Reload" in response.text
         with UnitOfWork(engine) as uow:
             uow.session.get(Policy, pid).expiration_date = business_time.today() - timedelta(days=1)
             uow.commit()

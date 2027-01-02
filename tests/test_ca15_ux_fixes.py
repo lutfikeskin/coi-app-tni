@@ -164,6 +164,7 @@ def test_browser_errors_and_json_clients(workspace, path, status):
     assert page.status_code == status
     assert 'id="shell-nav"' in page.text and 'href="/dashboard">Back to Dashboard' in page.text
     partial = client.get(path, headers={"HX-Request": "true", "Accept": "text/html"})
+    assert partial.text.lstrip().startswith("<section")
     assert (
         partial.status_code == status
         and 'role="alert"' in partial.text

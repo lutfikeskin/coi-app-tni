@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import ClassVar, Literal
 
 from pydantic import ConfigDict, Field, field_validator
+from sqlalchemy import or_
 
 from core import business_time
 from core.application import document_issuances as doc_iss
@@ -22,9 +23,8 @@ from core.application.authorization import Capability
 from core.application.coi_query import holder_names_similar, holder_search_words
 from core.application.coi_slots import SLOT_LABELS
 from core.application.coi_snapshots import printed_limits
-from core.application.coi_sources import source_options, vehicle_policy
 from core.coi_payload import format_coi_vehicle_label
-from core.database import DocumentIssuance
+from core.database import DocumentIssuance, Policy
 from modules.coi.holders import build_full_address
 
 logger = logging.getLogger(__name__)
@@ -409,6 +409,32 @@ def _coverage_label(prep) -> str:
     return "; ".join(summaries) or "None recorded on the policy"
 
 
+def _prior_vehicle_policy(portfolio, policy: Policy, slot_versions: dict) -> Policy:
+    # Compare against the original schedule even if it is no longer eligible for issuance.
+    for slot in ("physical_damage", "auto", "ntl"):
+        if slot not in slot_versions:
+            continue
+        policy_id, _ = slot_versions[slot]
+        if policy_id == policy.id:
+            return policy
+        query = portfolio.query
+        tenant = query.get_policy_tenant_id(policy.id)
+        prior = (
+            query.session.query(Policy)
+            .filter(
+                Policy.id == policy_id,
+                query.policy_tenant_clause(tenant),
+                or_(
+                    Policy.customer_id.is_(None),
+                    Policy.customer.has(query.customer_tenant_clause(tenant)),
+                ),
+            )
+            .one_or_none()
+        )
+        return prior or policy
+    return policy
+
+
 def _from_job(comp, args: CoiPrepareInput):
     if not args.from_job_uuid:
         return args.coi_type or DEFAULT_COI_TYPE, list(args.vehicle_ids), args.description, None
@@ -424,15 +450,9 @@ def _from_job(comp, args: CoiPrepareInput):
         earlier = collapse_lines(str(req.get("description") or "")).strip()
         if (policy := comp.portfolio.get_policy_by_id(args.policy_id)) is None:
             raise err.ResourceNotFoundError("That policy was not found.")
-        # Reconstruct the prior selection by policy ID. Delivery can advance its version.
-        choices = source_options(comp.portfolio, policy)
-        sources = {
-            slot: source
-            for slot, (pid, _) in (req.get("slot_versions") or {}).items()
-            for source in choices.options.get(slot, ())
-            if source.policy.id == pid
-        }
-        vehicle_source = vehicle_policy(policy, sources)
+        vehicle_source = _prior_vehicle_policy(
+            comp.portfolio, policy, req.get("slot_versions") or {}
+        )
         vehicles = {v.id: v for v in vehicle_source.vehicles or ()}
         sel = [vehicles[vid] for vid in e_vids if vid in vehicles]
         if len(sel) != len(e_vids):

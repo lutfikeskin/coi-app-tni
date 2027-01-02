@@ -216,12 +216,17 @@
     try {
       await inFlight;
       if (!form.isConnected || form.dataset.conflict) return;
-      const payload = new FormData();
-      payload.append('_csrf', form.elements._csrf.value);
-      payload.append('expected_state_token', form.elements.expected_state_token.value);
+      // HTMX also collects the button's enclosing form. Discard needs only the two tokens.
+      discard.addEventListener('htmx:config:request', (event) => {
+        const {ctx} = event.detail;
+        ctx.request.body = new URLSearchParams(ctx.values);
+      }, {once: true});
       await htmx.ajax('POST', discard.dataset.reviewDraftDiscardAction, {
         source: discard,
-        values: payload,
+        values: {
+          _csrf: form.elements._csrf.value,
+          expected_state_token: form.elements.expected_state_token.value,
+        },
         target: '#process-policies-review',
         swap: 'outerHTML',
       });

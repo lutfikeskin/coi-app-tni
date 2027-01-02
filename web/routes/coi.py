@@ -508,11 +508,12 @@ def _resolve_gmail_credentials(
     )
 
 
-def _gmail_validation_error(request: Request, messages):
+def _gmail_validation_error(request: Request, messages, *, status_code: int = 422):
     return templates.TemplateResponse(
         request=request,
         name="fragments/create_coi_gmail_results.html",
         context={"inline_error": " ".join(messages)},
+        status_code=status_code,
     )
 
 
@@ -1300,11 +1301,12 @@ def create_coi_generate(
             str(exc) or "The idempotency key was already used for different options.",
             field_errors=(FieldError("idempotency_key", "Conflict."),),
         ) from exc
-    except ApplicationValidationError as exc:
+    except (ApplicationValidationError, ConflictError) as exc:
+        status_code = 409 if isinstance(exc, ConflictError) else 422
         messages = [str(exc.detail)]
         messages.extend(f"{item.field}: {item.message}" for item in exc.field_errors)
         if _wants_gmail_fragment(request):
-            return _gmail_validation_error(request, messages)
+            return _gmail_validation_error(request, messages, status_code=status_code)
         page = _load_page(
             request,
             context,
@@ -1319,8 +1321,12 @@ def create_coi_generate(
             request,
             context,
             page,
-            notice="Fix the validation errors before generating a certificate.",
-            status_code=422,
+            notice=(
+                "The certificate details changed. Reload and review them before generating again."
+                if status_code == 409
+                else "Fix the validation errors before generating a certificate."
+            ),
+            status_code=status_code,
         )
 
     if outcome.job is None:

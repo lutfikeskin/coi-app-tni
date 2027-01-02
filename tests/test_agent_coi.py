@@ -1176,6 +1176,58 @@ def test_gl_anchored_reissue_uses_auto_sibling_for_vehicle_wording(world, downlo
         assert TRAILER_VIN in fields["Description"] and TRAILER_VIN in text
 
 
+@pytest.mark.parametrize("change", ["renewed", "expired", "canceled"])
+def test_gl_reissue_regenerates_standard_wording_after_auto_becomes_ineligible(world, change):
+    from datetime import timedelta
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    from core import business_time
+    from core.database import Policy, Vehicle
+    from tests.coi_slot_fixtures import seed_lines
+
+    with get_session(world.engine) as db:
+        truck = Vehicle(year=2020, make="Freightliner", vin=TRUCK_VIN)
+        lines = seed_lines(db, slots=("gl", "auto"), auto_vehicles=[truck])
+        gl_id, auto_id = lines["gl"].id, lines["auto"].id
+        db.commit()
+    args = {"policy_id": gl_id, "holder_name": HOLDER["name"]}
+    previous = _generated_job(world, args)
+    with get_session(world.engine) as db:
+        auto = db.get(Policy, auto_id)
+        if change == "renewed":
+            trailer = Vehicle(year=2019, make="Utility", vin=TRAILER_VIN)
+            renewal = seed_lines(
+                db, prefix="NEXT", slots=("auto",), customer=auto.customer, auto_vehicles=[trailer]
+            )
+            auto.replaced_by_policy_id = renewal["auto"].id
+        elif change == "expired":
+            auto.expiration_date = auto.policy_term.expiration_date = (
+                business_time.today() - timedelta(days=1)
+            )
+        else:
+            auto.policy_status = "canceled"
+        db.commit()
+
+    service, session, cards, seen = _one_call(
+        world, "coi_prepare", {**args, "from_job_uuid": previous}
+    )
+    result = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "r" * 20))
+    assert result["action_status"] == "executed"
+    job_id = next(s["id"] for s in result["sources"] if s["kind"] == "coi_job")
+    with get_session(world.engine) as db:
+        comp = world.runtime.coi_composition(db, actor=world.context.actor)
+        pdf, *_ = comp.load_ready_artifact_bytes(job_id)
+    text = " ".join(PdfReader(BytesIO(pdf)).pages[0].extract_text().split())
+    assert "DEMO-GL" in text and TRUCK_VIN not in text
+    assert seen[0]["data"]["copied_from_job"]["wording"] == "standard"
+    if change == "renewed":
+        assert "NEXT-AUTO" in text and TRAILER_VIN in text
+    else:
+        assert "Vehicle List:" not in text
+
+
 def test_job_list_finds_earlier_certificates_and_reissue_copies_type_vehicles_and_wording(world):
     _second_vehicle(world)
     truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))

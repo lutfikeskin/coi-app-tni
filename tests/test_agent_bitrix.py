@@ -3962,6 +3962,7 @@ def test_open_activities_list_caps_oversized_results_within_byte_limit(world):
     assert data["omitted"] > 0
     assert data["returned"] + data["omitted"] == 30
     assert outcome.envelope["has_more"] is True
+    assert outcome.envelope["next_page"] is None
     assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 24_576
     kept_found_ids = {row["deal_id"] for row in data["results"] if row["status"] == "found"}
     assert {item["id"] for item in outcome.envelope["evidence"]} == kept_found_ids
@@ -3971,6 +3972,7 @@ def test_open_activities_list_caps_oversized_results_within_byte_limit(world):
     "args",
     [
         {"deal_id": 102250, "deal_ids": [102250]},
+        {"deal_ids": [102250], "page": 2},
         {"deal_ids": []},
         {"deal_ids": list(range(1, 32))},
         {"deal_ids": [102250, 0]},

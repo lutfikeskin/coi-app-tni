@@ -43,7 +43,7 @@ def clean_search_text(value: str) -> str:
     return " ".join(value.replace(masking.MASK, " ").split())
 
 
-class PolicySearchInput(sizing.BatchSearchInput):
+class PolicySearchInput(sizing.PagedSearchInput):
     query: str | None = Field(
         None,
         min_length=1,
@@ -57,7 +57,6 @@ class PolicySearchInput(sizing.BatchSearchInput):
         description="Up to 30 search terms (such as policy numbers or VINs) to look up together "
         "in one call.",
     )
-    page: int = Field(1, ge=1, le=50)
     limit: int = Field(10, ge=1, le=25)
 
     @classmethod
