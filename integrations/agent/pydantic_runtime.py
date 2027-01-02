@@ -25,6 +25,7 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import ValidationError as CoreValidationError
 
 from core.application.agent import contracts
+from core.application.agent.settings import ReasoningEffort
 
 CODEC = "pydantic_ai.messages.v1"
 pydantic_ai.BANNER_ENABLED = False
@@ -66,9 +67,16 @@ ANTHROPIC_SETTINGS = {
 GEMINI_SETTINGS = {
     "google_thinking_config": {"thinking_level": "LOW"},
 }
-# Explicit so ANTHROPIC_BASE_URL / GOOGLE_GEMINI_BASE_URL cannot redirect traffic.
+# Explicit so provider base URL environment variables cannot redirect traffic.
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+def codec_for(provider: str) -> str:
+    # Responses replays complete turns with encrypted reasoning and paired calls.
+    # Never mix these with old provider histories, even for a reused model name.
+    return f"{CODEC}.openai-responses" if provider == "openai" else CODEC
 
 
 def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
@@ -125,6 +133,7 @@ def _never_connected(exc: BaseException) -> bool:
 def _timeout_errors() -> tuple[type[BaseException], ...]:
     return (
         TimeoutError,
+        *_errors("openai", "APITimeoutError"),
         *_errors("anthropic", "APITimeoutError"),
         *_errors("httpx", "TimeoutException"),
         *_errors("httpx2", "TimeoutException"),
@@ -138,6 +147,10 @@ def _runtime_code(exc: BaseException) -> str | None:
     if isinstance(exc, timeout_errors):
         return "agent.provider_timeout"
     if isinstance(exc, pai_exc.ModelHTTPError):
+        if exc.status_code in (401, 403):
+            return "agent.provider_unconfigured"
+        if exc.status_code == 408:
+            return "agent.provider_timeout"
         return (
             "agent.provider_busy" if exc.status_code in (429, 529) else "agent.provider_unavailable"
         )
@@ -183,37 +196,67 @@ class _FinalStepCapability(AbstractCapability[Any]):
         return args
 
 
-class PydanticAIRuntime:
-    codec = CODEC
+def _strict_parameters(schema: dict[str, Any], optional: set[str]) -> dict[str, Any]:
+    """Represent omitted tool arguments as null on the strict Responses wire."""
+    schema = copy.deepcopy(schema)
+    for name in optional:
+        field = schema["properties"][name]
+        if not any(option.get("type") == "null" for option in field.get("anyOf", ())):
+            schema["properties"][name] = {"anyOf": [field, {"type": "null"}]}
+    # PydanticAI's strict transformer requires every field and removes defaults.
+    return schema
 
+
+class PydanticAIRuntime:
     def __init__(self, model: Model, model_settings: ModelSettings | None = None) -> None:
+        if model.system == "openai":
+            from pydantic_ai.models.openai import OpenAIResponsesModel
+
+            if not isinstance(model, OpenAIResponsesModel):
+                # Reasoning and function calls must use Responses together on GPT-6.
+                raise contracts.AgentRuntimeError("agent.provider_unconfigured")
         self._model, self._model_settings = model, model_settings or ModelSettings()
+        self.codec = codec_for(model.system)
         self._count_tokens_first = counts_tokens_first(model)
         self._capabilities = [RaiseContentFilterError()]
 
     def _tools(
         self, tools: Sequence[contracts.RuntimeTool], invoke_tool: contracts.InvokeTool
     ) -> list[Tool]:
+        strict = self._model.system == "openai"
+        optional: dict[str, set[str]] = {}
+
+        async def call(ctx: RunContext[None], **args: Any):
+            name = ctx.tool_name or ""
+            if strict:
+                # Let the original ToolInput apply defaults and cross-field rules.
+                args = {k: v for k, v in args.items() if v is not None or k not in optional[name]}
+            return await invoke_tool(name, ctx.tool_call_id or "", args)
+
         built = []
         for s in tools:
-
-            async def call(ctx: RunContext[None], _name: str = s.name, **args: Any):
-                return await invoke_tool(_name, ctx.tool_call_id or "", args)
-
+            schema = s.parameters
+            if strict:
+                optional[s.name] = set(schema["properties"]).difference(schema.get("required", ()))
+                schema = _strict_parameters(schema, optional[s.name])
             kw = {
                 "name": s.name,
                 "description": s.description,
-                "json_schema": s.parameters,
+                "json_schema": schema,
                 "takes_ctx": True,
                 "sequential": True,
             }
-            built.append(Tool.from_schema(call, **kw))
+            tool = Tool.from_schema(call, **kw)
+            if strict:
+                tool.strict = True
+            built.append(tool)
         return built
 
     async def run(
         self,
         *,
         instructions: str,
+        dynamic_instructions: str = "",
         history: Sequence[dict[str, Any]],
         message: str,
         tools: Sequence[contracts.RuntimeTool],
@@ -227,7 +270,10 @@ class PydanticAIRuntime:
         ]
         agent = Agent(
             self._model,
-            instructions=instructions,
+            instructions=[
+                instructions,
+                pai_msg.InstructionPart(content=dynamic_instructions, dynamic=True),
+            ],
             tools=self._tools(tools, invoke_tool),
             output_type=str,
             retries=1,
@@ -293,7 +339,12 @@ class PydanticAIRuntime:
             raise
         finally:
             outcome.usage = contracts.AgentUsage(
-                usage.input_tokens, usage.output_tokens, usage.requests, attempted=in_flight
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.requests,
+                attempted=in_flight,
+                cache_read_tokens=usage.cache_read_tokens,
+                cache_write_tokens=usage.cache_write_tokens,
             )
 
     @staticmethod
@@ -371,7 +422,22 @@ def build_anthropic_model(model_name: str, api_key: str) -> Model:
     return AnthropicModel(model_name, provider=prov)
 
 
-def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
+def build_model(
+    provider: str, model_name: str, api_key: str, reasoning_effort: ReasoningEffort = "low"
+) -> tuple[Model, ModelSettings]:
+    if provider == "openai":
+        from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
+        from pydantic_ai.providers.openai import OpenAIProvider
+
+        if not api_key.strip():
+            raise contracts.AgentRuntimeError("agent.provider_unconfigured")
+        prov = OpenAIProvider(api_key=api_key, base_url=OPENAI_BASE_URL)
+        prov.client.max_retries = 0  # Only the bounded, pre-output runtime retry is safe.
+        return OpenAIResponsesModel(model_name, provider=prov), OpenAIResponsesModelSettings(
+            openai_reasoning_effort=reasoning_effort,
+            openai_store=False,
+            openai_cache_instructions=True,
+        )
     if provider == "gemini":
         return build_gemini_model(model_name, api_key), ModelSettings(**GEMINI_SETTINGS)
     if provider == "anthropic":

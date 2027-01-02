@@ -43,7 +43,9 @@ async def _stream_tool_then_text(messages, info: AgentInfo):
     yield {1: DeltaToolCall(name="policy_get", json_args='{"policy_id": 7}', tool_call_id="c1")}
 
 
-def _collect(runtime, *, history=(), tools=(TOOL,), invoke=None, limits=LIMITS, message="hi"):
+def _collect(
+    runtime, *, history=(), tools=(TOOL,), invoke=None, limits=LIMITS, message="hi", context=""
+):
     calls = []
 
     async def default_invoke(name, call_id, arguments):
@@ -56,6 +58,7 @@ def _collect(runtime, *, history=(), tools=(TOOL,), invoke=None, limits=LIMITS, 
         events = []
         async for event in runtime.run(
             instructions="You are a test.",
+            dynamic_instructions=context,
             history=list(history),
             message=message,
             tools=list(tools),
@@ -411,6 +414,78 @@ def test_provider_settings_are_merged_under_the_budget_limits():
     assert seen["temperature"] == 0.1
     assert seen["max_tokens"] == LIMITS.output_tokens
     assert seen["parallel_tool_calls"] is False
+
+
+def test_gpt6_cannot_be_injected_as_a_chat_completions_model():
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    chat = OpenAIChatModel("gpt-6-luna", provider=OpenAIProvider(api_key="offline"))
+    with pytest.raises(AgentRuntimeError) as refused:
+        PydanticAIRuntime(chat)
+    assert refused.value.code == "agent.provider_unconfigured"
+
+
+def test_luna_responses_strict_tools_cache_and_stateless_replay(monkeypatch):
+    from jsonschema import Draft202012Validator
+    from pydantic_ai.models.openai import OpenAIResponsesModel
+    from pydantic_ai.profiles.openai import OpenAIJsonSchemaTransformer
+
+    from core.application.agent.registry import build_default_registry
+    from core.application.agent.settings import AgentSettings
+    from integrations.agent.pydantic_runtime import build_model, counts_tokens_first
+    from tests.agent_responses import mock_responses
+
+    args = {"policy_id": 7, "sections": None, "page": None, "limit": None}
+    sent = mock_responses(monkeypatch, ("policy_get", args), "Checked.", "Again.")
+    cfg = AgentSettings.from_env({"AGENT_ENABLED": "true"})
+    model, settings = build_model(cfg.provider, cfg.model, "offline")
+    assert isinstance(model, OpenAIResponsesModel) and counts_tokens_first(model)
+    assert model.client.max_retries == 0
+    registry = build_default_registry()
+    tools = registry.runtime_tools(registry._tools.values())
+    runtime = PydanticAIRuntime(model, settings)
+    events, outcome, calls = _collect(runtime, tools=tools, context="Monday")
+    assert calls == [("policy_get", "call_2", {"policy_id": 7})]
+    assert outcome.text == "Checked."
+    assert [e["type"] for e in events] == ["tool.started", "tool.completed", "assistant.delta"]
+    assert outcome.usage.input_tokens == 4000 and outcome.usage.output_tokens == 200
+    assert outcome.usage.cache_read_tokens == 2000 and outcome.usage.cache_write_tokens == 800
+    _collect(
+        runtime, tools=tools, history=outcome.native_messages, message="Next?", context="Tuesday"
+    )
+    assert [path for path, _ in sent] == ["/v1/responses/input_tokens", "/v1/responses"] * 3
+    first, follow, replay = [body for _, body in sent[1::2]]
+    assert first["model"] == "gpt-6-luna" and first["reasoning"]["effort"] == "low"
+    assert first["store"] is False and first["parallel_tool_calls"] is False
+    assert first["stream"] is True and first["max_output_tokens"] == LIMITS.output_tokens
+    assert not {"temperature", "top_p", "previous_response_id"}.intersection(first)
+    assert "reasoning.encrypted_content" in first["include"]
+    assert first["input"][0] == replay["input"][0]
+    assert first["input"][0]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"
+    assert first["input"][1]["content"] == "Monday"
+    assert replay["input"][1]["content"] == "Tuesday"
+    assert first["tools"] == follow["tools"] == replay["tools"]
+    for body in (follow, replay):
+        items = {i["type"]: i for i in body["input"] if "type" in i}
+        assert items["reasoning"]["encrypted_content"] == "opaque-test-state"
+        assert items["function_call"]["call_id"] == items["function_call_output"]["call_id"]
+    assert {t["name"] for t in first["tools"]} == set(registry.manifest()["tools"])
+    for tool in first["tools"]:
+        assert tool["strict"] is True and tool["type"] == "function"
+        schema = tool["parameters"]
+        Draft202012Validator.check_schema(schema)
+        check = OpenAIJsonSchemaTransformer(schema, strict=None)
+        check.walk()
+        assert check.is_strict_compatible, tool["name"]
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) == set(schema["properties"])
+        original = registry.get(tool["name"]).input_model.model_json_schema()
+        for key in set(schema["properties"]).difference(original.get("required", ())):
+            assert Draft202012Validator(schema["properties"][key]).is_valid(None), (
+                tool["name"],
+                key,
+            )
 
 
 def _anthropic_sse(text: str, stop_reason: str, *, signature: str = "") -> bytes:
@@ -854,7 +929,7 @@ def test_a_connection_that_never_opened_is_retried_once(monkeypatch, failure):
     assert outcome.usage.requests == 0 and outcome.usage.attempted is False
 
 
-@pytest.mark.parametrize("provider", ["gemini", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "gemini", "anthropic"])
 def test_runtime_refuses_a_missing_api_key(provider):
     from integrations.agent.pydantic_runtime import build_model
 
@@ -960,11 +1035,11 @@ def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch)
     engine = make_engine(tmp_path)
     try:
         app = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
-        first = AgentSettings(model="model-a")
+        first = AgentSettings(provider="gemini", model="model-a")
         app.agent.model_runtime(first)
         app.agent.model_runtime(first)
         assert built == ["model-a"]
-        app.agent.model_runtime(AgentSettings(model="model-b"))
+        app.agent.model_runtime(AgentSettings(provider="gemini", model="model-b"))
         assert built == ["model-a", "model-b"]
         # Switching provider builds that provider's model, with its settings.
         app.settings = replace(app.settings, anthropic_api_key="claude-key")

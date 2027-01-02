@@ -1185,6 +1185,88 @@ class HeldJobs:
         return True
 
 
+def _use_luna(world):
+    from core.application.agent.settings import AgentSettings
+
+    runtime = world["runtime"]
+    runtime.settings = replace(runtime.settings, openai_api_key="offline")
+    runtime.agent.settings = AgentSettings.from_env(
+        {"AGENT_ENABLED": "true", "AGENT_REASONING_EFFORT": "medium"}
+    )
+    runtime.agent.runtime_factory = None
+
+
+@pytest.mark.parametrize("old_model", ["claude-haiku-5-5", "gpt-6-luna"])
+def test_luna_rolls_over_legacy_bitrix_history_and_confirms_report_once(
+    world, monkeypatch, old_model
+):
+    from core.application.bitrix_bot.status import COMPOSING_STATUS
+    from tests.agent_responses import mark_anthropic_history, mock_responses
+
+    link(world)
+    reports_on(world)
+    clock = iter(range(100, 500, 4))
+    world["bot"].dispatcher.monotonic = lambda: next(clock)
+    cycle(world, event("Old thread"))
+    with UnitOfWork(world["engine"]) as uow:
+        old = uow.session.query(AgentRun).one()
+        old_id = old.session_id
+        mark_anthropic_history(uow.session, old, model=old_model)
+        uow.commit()
+
+    _use_luna(world)
+    args = dict.fromkeys(
+        world["runtime"].agent.registry().get("report_prepare").input_model.model_fields
+    )
+    args.update(kind="expiring_policies", days=60)
+    sent = mock_responses(monkeypatch, ("report_prepare", args), "The report card is below.")
+    fake = world["fake"]
+    fake.status_calls.clear()
+    cycle(world, event("Prepare an expiring policies report"))
+    assert inbox_rows(world)[-1][:2] == ("answered", None)
+    assert all("toolu_old" not in json.dumps(body["input"]) for _, body in sent)
+    assert len(sent) == 4 and sent[-1][1]["reasoning"]["effort"] == "medium"
+    assert any(code == COMPOSING_STATUS for _, code, _ in fake.status_calls)
+    with UnitOfWork(world["engine"]) as uow:
+        current = uow.session.query(BitrixBotConversation).one().agent_session_id
+        assert current != old_id
+        assert uow.session.get(AgentSession, current).model == "gpt-6-luna"
+        assert uow.session.get(AgentSession, old_id).model == old_model
+        assert uow.session.query(AgentAction).one().status == "pending"
+    press = fake.cards[-1][3][0]["ACTION_VALUE"]
+    cycle(world, event(press))
+    cycle(world, event(press))
+    assert len(fake.uploads) == 1 and fake.uploads[0][1].endswith(".xlsx")
+    assert fake.texts()[-1] == texts.ALREADY_PRESSED
+    assert len(sent) == 4
+
+
+@pytest.mark.parametrize(
+    "replies, code",
+    [
+        ((429, 429), "agent.provider_busy"),
+        ((503, "Recovered."), None),
+        ((401,), "agent.provider_unconfigured"),
+        ((403,), "agent.provider_unconfigured"),
+        ((TimeoutError,), "agent.provider_timeout"),
+    ],
+)
+def test_luna_bot_handles_provider_failures_without_exposing_details(
+    world, monkeypatch, replies, code
+):
+    from integrations.agent import pydantic_runtime
+    from tests.agent_responses import mock_responses
+
+    link(world)
+    _use_luna(world)
+    monkeypatch.setattr(pydantic_runtime, "RETRY_DELAY_SECONDS", 0)
+    sent = mock_responses(monkeypatch, *replies)
+    cycle(world, event())
+    assert inbox_rows(world)[-1][:3] == ("answered", code, None)
+    assert world["fake"].texts()[-1] == (texts.RUN_FAILURES[code] if code else "Recovered.")
+    assert len([path for path, _ in sent if path == "/v1/responses"]) == len(replies)
+
+
 def test_a_report_is_confirmed_with_a_button_and_arrives_as_a_file(world):
     link(world)
     reports_on(world)

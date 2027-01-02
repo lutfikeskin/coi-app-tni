@@ -24,6 +24,7 @@ from core.application.agent.contracts import AgentUsage, PreparedAction
 from core.application.agent.settings import AgentSettings
 from core.application.context import RequestContext
 from core.application.errors import ApplicationValidationError, ConflictError, ResourceNotFoundError
+from core.application.usage_service import UsageService
 from core.database import Policy
 from core.telemetry import TelemetryService
 
@@ -615,6 +616,15 @@ class AgentStore:
         if usage.known:
             if usage.requests:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
+                measured: dict[str, int | float] = {
+                    "cache_read_tokens": usage.cache_read_tokens,
+                    "cache_write_tokens": usage.cache_write_tokens,
+                }
+                # Never substitute extraction's fallback price for an unpriced assistant.
+                rates = UsageService.PRICING.get(self.settings.model)
+                if self.settings.provider == "openai" and rates and "cache_write" in rates:
+                    measured["estimated_cost_usd"] = usage.estimated_cost_usd(rates)
+                run.manifest = {**(run.manifest or {}), "usage": measured}
             _adjust_budget(budget, run, self._charge(status, usage))
         exp_act = status != "completed" and run.kind == "message"
         _close_children(

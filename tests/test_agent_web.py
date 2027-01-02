@@ -258,6 +258,54 @@ def test_full_turn_streams_safe_html_and_reloads(app_env):
         client.__exit__(None, None, None)
 
 
+def test_web_preserves_anthropic_transcript_and_only_sends_new_chat_to_luna(app_env, monkeypatch):
+    from core.agent_models import AgentRun
+    from tests.agent_responses import mark_anthropic_history, mock_responses
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    monkeypatch.delenv("AGENT_MODEL")
+    monkeypatch.delenv("AGENT_PROVIDER", raising=False)
+    settings = WebSettings.from_env(
+        {"WEB_PUBLIC_ORIGIN": "http://testserver", "OPENAI_API_KEY": "offline"}
+    )
+    sent = mock_responses(monkeypatch, "Fresh **answer**.")
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        client.headers.update(_headers(admin))
+        host = client.app.state.runtime.agent
+        host.runtime_factory = lambda _: PydanticAIRuntime(FunctionModel(stream_function=_answer))
+        old = client.post("/agent/sessions", json={}).json()["id"]
+        body = {"message": "Old turn", "expected_version": 1, "idempotency_key": "a" * 24}
+        old_run = _events(client.post(f"/agent/sessions/{old}/turns", json=body).text)[0]["run_id"]
+        with UnitOfWork(engine) as uow:
+            mark_anthropic_history(uow.session, uow.session.get(AgentRun, old_run))
+            uow.commit()
+        host.runtime_factory = None
+        body.update(message="New turn", expected_version=2, idempotency_key="b" * 24)
+        refused = client.post(f"/agent/sessions/{old}/turns", json=body)
+        assert refused.status_code == 409 and refused.json()["error_code"] == "agent.config_changed"
+        assert not sent
+        assert client.get(f"/agent/sessions/{old}").json()["messages"][0]["text"] == "Old turn"
+        fresh = client.post("/agent/sessions", json={}).json()["id"]
+        response = client.post(
+            f"/agent/sessions/{fresh}/turns", json=dict(body, expected_version=1)
+        )
+        events = _events(response.text)
+        assert events[-1]["type"] == "run.completed"
+        assert "<strong>answer</strong>" in events[-1]["data"]["html"]
+        assert all("legacy prompt" not in json.dumps(body["input"]) for _, body in sent)
+        assert sent[-1][1]["model"] == "gpt-6-luna"
+        with UnitOfWork(engine) as uow:
+            run = uow.session.get(AgentRun, events[0]["run_id"])
+            assert run.charged_tokens == 2100
+            assert run.manifest["usage"] == {
+                "cache_read_tokens": 1000,
+                "cache_write_tokens": 400,
+                "estimated_cost_usd": pytest.approx(0.00017),
+            }
+
+
 def test_invalid_and_oversized_bodies_are_rejected(app_env):
     engine, _ = app_env
     admin = _user(engine, "admin")
@@ -358,7 +406,8 @@ def test_one_admin_cannot_read_another_admins_conversation(app_env):
         client.__exit__(None, None, None)
 
 
-def test_assistant_admin_page_manages_skills(app_env):
+def test_assistant_admin_page_manages_skills(app_env, monkeypatch):
+    monkeypatch.delenv("AGENT_PROVIDER", raising=False)
     engine, _ = app_env
     admin = _user(engine, "admin")
     operator = _user(engine, "operator")
@@ -374,6 +423,7 @@ def test_assistant_admin_page_manages_skills(app_env):
             uow.commit()
         page = client.get("/admin/assistant")
         assert page.status_code == 200
+        assert "<dt>Provider</dt><dd>OpenAI</dd>" in page.text
         assert "Tokens charged" in page.text
         assert "<dt>Tokens charged</dt><dd>1,234</dd>" in page.text
         assert "daily limit" in page.text

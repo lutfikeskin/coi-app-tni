@@ -17,7 +17,12 @@ from core.application.agent.access import require_agent_access
 from core.application.agent.actions import ActionRegistry, ActionRequest, RemoteOutcomeUnknown
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.logs import log_failure
-from core.application.agent.prompt import build_instructions, instructions_hash, page_context_note
+from core.application.agent.prompt import (
+    build_instructions,
+    instructions_hash,
+    page_context_note,
+    turn_context,
+)
 from core.application.agent.registry import FeatureRegistry
 from core.application.agent.settings import AgentSettings
 from core.application.agent.store import Admission, AgentStore, TurnCommand
@@ -476,9 +481,7 @@ class _TurnRunner:
         skills = await asyncio.to_thread(
             svc._in_uow, lambda s: svc.skills(s, svc.context) if svc.skills else ""
         )
-        instr = build_instructions(
-            svc.registry.instructions(tools), skills=skills, channel=self.admission.channel
-        )
+        instr = build_instructions(svc.registry.instructions(tools), channel=self.admission.channel)
         limits = contracts.RuntimeLimits(
             st.max_requests,
             st.max_tool_calls,
@@ -497,6 +500,7 @@ class _TurnRunner:
         msg = "\n\n".join([*prefixes, self.command.message]) if prefixes else self.command.message
         rk = {
             "instructions": instr,
+            "dynamic_instructions": turn_context(skills),
             "history": self.admission.history,
             "message": msg,
             "tools": svc.registry.runtime_tools(tools),

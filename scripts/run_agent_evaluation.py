@@ -296,8 +296,6 @@ def _extract_tool_calls(db) -> list[dict]:
 async def _run(
     scenario: dict, workdir: Path, runtime_factory=None, *, transcript_out: list[dict] | None = None
 ) -> dict:
-    from sqlalchemy import func
-
     from core.agent_models import AgentRun
     from core.application.agent.store import PageContext, TurnCommand
     from core.application.artifact_storage import InMemoryArtifactStore
@@ -321,10 +319,9 @@ async def _run(
             runtime.agent.runtime_factory = runtime_factory
         service = runtime.agent.service(ctx, web_session_id=None)
         if scenario.get("channel") == "bitrix":
-            from integrations.agent.pydantic_runtime import CODEC
 
             def create_bitrix_session(st):
-                return st.create(model=st.settings.model, codec=CODEC, channel="bitrix")
+                return st.create(model=st.settings.model, codec=service.codec, channel="bitrix")
 
             session = await service.work(create_bitrix_session, commit=True)
         else:
@@ -378,12 +375,14 @@ async def _run(
         used, text = [labels.get(lbl, lbl) for lbl in tools], final.get("text", "")
         with get_session(engine) as db:
             jobs = db.query(Job).count()
-            tok = db.query(
-                func.coalesce(func.sum(AgentRun.input_tokens), 0),
-                func.coalesce(func.sum(AgentRun.output_tokens), 0),
-                func.coalesce(func.sum(AgentRun.model_requests), 0),
-            ).one()
+            runs = db.query(
+                AgentRun.input_tokens,
+                AgentRun.output_tokens,
+                AgentRun.model_requests,
+                AgentRun.manifest,
+            ).all()
             tool_calls = _extract_tool_calls(db) if transcript_out is not None else []
+        usage = [(r.manifest or {}).get("usage", {}) for r in runs if r.model_requests]
         req_any, fbd = scenario.get("require_tools_any"), scenario.get("forbid_tools", [])
         prop, conf = scenario.get("expect_proposal"), scenario.get("confirm")
         checks = {
@@ -414,12 +413,16 @@ async def _run(
         extra = {
             "error_code": final.get("code"),
             "tool_calls": len(used),
-            "input_tokens": int(tok[0]),
-            "output_tokens": int(tok[1]),
-            "model_requests": int(tok[2]),
+            "input_tokens": sum(r.input_tokens or 0 for r in runs),
+            "output_tokens": sum(r.output_tokens or 0 for r in runs),
+            "model_requests": sum(r.model_requests for r in runs),
+            "cache_read_tokens": sum(u.get("cache_read_tokens", 0) for u in usage),
+            "cache_write_tokens": sum(u.get("cache_write_tokens", 0) for u in usage),
             "seconds": secs,
             "needs_human_judgement": bool(scenario.get("judge")),
         }
+        if usage and all("estimated_cost_usd" in u for u in usage):
+            extra["estimated_cost_usd"] = sum(u["estimated_cost_usd"] for u in usage)
         if transcript_out is not None:
             fu = {"follow_up": scenario["follow_up"]} if scenario.get("follow_up") else {}
             row = {
@@ -439,13 +442,13 @@ def _manifest() -> dict:
     from core.application.agent.prompt import instructions_hash
     from core.application.agent.registry import build_default_registry
     from core.application.agent.settings import AgentSettings
-    from integrations.agent.pydantic_runtime import CODEC
+    from integrations.agent.pydantic_runtime import codec_for
 
     reg, cfg = build_default_registry(), AgentSettings.from_env()
     limits = {k: v for k, v in cfg.manifest().items() if k not in {"enabled", "provider", "model"}}
     ihash = instructions_hash(reg.instructions(list(reg._tools.values())))
     return {
-        "codec": CODEC,
+        "codec": codec_for(cfg.provider),
         "registry": reg.manifest(),
         "instructions_sha256": ihash,
         "limits": limits,
@@ -476,8 +479,8 @@ def main(argv: list[str] | None = None, *, runtime_factory=None) -> int:
     from core.application.agent.settings import AgentSettings
 
     cfg = AgentSettings.from_env()
-    if not os.environ.get("AGENT_MODEL") or not os.environ.get(cfg.api_key_env):
-        print(f"AGENT_MODEL and {cfg.api_key_env} are required for a live run.")
+    if not (os.environ.get(cfg.api_key_env) or "").strip():
+        print(f"{cfg.api_key_env} is required for a live run.")
         return 2
     results, transcripts = [], ([] if save_answers else None)
     for sc in scenarios:
@@ -488,18 +491,16 @@ def main(argv: list[str] | None = None, *, runtime_factory=None) -> int:
             results.append(res)
         st = "PASS" if res["passed"] else "FAIL " + ",".join(res["failed_checks"])
         print(f"{sc['id']:<32} {st}")
-    passed, now, model = (
-        sum(r["passed"] for r in results),
-        datetime.utcnow(),
-        os.environ["AGENT_MODEL"],
-    )
+    passed, now = sum(r["passed"] for r in results), datetime.utcnow()
     stamp, out = f"{now:%Y%m%dT%H%M%S}", ROOT / "artifacts" / "agent_eval"
     out.mkdir(parents=True, exist_ok=True)
-    head = {"provider": cfg.provider, "model": model, "created_at": now.isoformat() + "Z"}
+    head = {"provider": cfg.provider, "model": cfg.model, "created_at": now.isoformat() + "Z"}
     toks = {
         k: sum(r[f] for r in results)
         for k, f in (
             ("input", "input_tokens"),
+            ("cache_read", "cache_read_tokens"),
+            ("cache_write", "cache_write_tokens"),
             ("output", "output_tokens"),
             ("requests", "model_requests"),
         )
@@ -516,6 +517,8 @@ def main(argv: list[str] | None = None, *, runtime_factory=None) -> int:
         "by_family": by_fam,
         "results": results,
     }
+    if results and all("estimated_cost_usd" in r for r in results):
+        rep_body["estimated_cost_usd"] = sum(r["estimated_cost_usd"] for r in results)
     rep = out / f"agent-eval-{stamp}.json"
     rep.write_text(json.dumps(rep_body, indent=2), encoding="utf-8")
     print(f"{passed}/{len(results)} deterministic passes. Report: {rep.relative_to(ROOT)}")

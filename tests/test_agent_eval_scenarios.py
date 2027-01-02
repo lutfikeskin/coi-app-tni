@@ -272,8 +272,8 @@ def test_save_answers_option_writes_synthetic_answers_and_tool_calls(tmp_path, m
     monkeypatch.setattr(runner, "ROOT", tmp_path)
     monkeypatch.setenv("AGENT_EVAL_ALLOW_LIVE", "1")
     monkeypatch.setenv("AGENT_ENABLED", "true")
-    monkeypatch.setenv("AGENT_MODEL", "fake-model")
-    monkeypatch.setenv("GEMINI_API_KEY", "not-a-real-key")
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
     monkeypatch.setenv("AGENT_EVAL_SCENARIOS", "missing-value-not-zero")
 
     async def stream(messages, info):
@@ -294,6 +294,9 @@ def test_save_answers_option_writes_synthetic_answers_and_tool_calls(tmp_path, m
     assert len(reports) == 1 and len(answers) == 1
     # Aggregate report stays free of answer text; answers file holds synthetic answer + tool calls.
     report = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert (report["provider"], report["model"]) == ("openai", "gpt-6-luna")
+    assert report["tokens"]["cache_read"] == report["tokens"]["cache_write"] == 0
+    assert report["estimated_cost_usd"] == report["results"][0]["estimated_cost_usd"]
     assert "answer" not in report["results"][0]
     saved = json.loads(answers[0].read_text(encoding="utf-8"))
     assert saved["synthetic_only"] is True

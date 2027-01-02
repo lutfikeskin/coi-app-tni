@@ -265,8 +265,11 @@ for it under `x-app-environment` as well, for example
 | `EXTRACTION_INLINE_PDF` | `true` (now the default) | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. Inline PDFs (up to 20 MB) are now on by default; leave unset or set to `true`. After the deploy, process one sample PDF; to opt out back to the Files API, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
 | `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
 | `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
-| `AGENT_OUTPUT_TOKENS` | leave unset (`4096` default) | Per-reply assistant output token limit (default raised from `2048` to `4096`, validated bounds `256`–`65536`). This raises one reply's startup reservation `AGENT_MAX_REQUESTS * (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS)` to `224,768` for `gemini` (`8 * (24000 + 4096)`) and `416,768` for `anthropic` (`8 * (48000 + 4096)`). |
-| `AGENT_DAILY_TOKENS`, `AGENT_USER_DAILY_TOKENS` | leave unset (or `>= 224768` for `gemini` / `>= 416768` for `anthropic`) | Deployment and per-user daily assistant token budgets (defaults `2000000` / half for `gemini`; `4000000` / half for `anthropic`). **Startup validation enforces BOTH budgets on every service even when `AGENT_ENABLED=false`**: both must be at least `AGENT_MAX_REQUESTS * (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS)` (and `AGENT_USER_DAILY_TOKENS <= AGENT_DAILY_TOKENS`), so any existing override below `224,768` (`416,768` for `anthropic`) will fail startup after upgrade. |
+| `AGENT_ENABLED`, `AGENT_PROVIDER`, `AGENT_MODEL` | `false` until enabled, `openai`, `gpt-6-luna` | Set provider and model together on web and bitrix-bot. Existing explicit values override the defaults. |
+| `OPENAI_API_KEY` | secret, supplied separately | Required on web and bitrix-bot when enabled with OpenAI. Keep `GEMINI_API_KEY` for PDF extraction. |
+| `AGENT_REASONING_EFFORT` | `low` | OpenAI reasoning level for interactive tool calls. Keep the same value on web and bitrix-bot. |
+| `AGENT_OUTPUT_TOKENS` | leave unset (4096) | Per-request cap for reasoning and visible output, between 256 and 65,536. |
+| `AGENT_DAILY_TOKENS`, `AGENT_USER_DAILY_TOKENS` | leave unset (2,000,000 and half for OpenAI or Gemini, twice those for Anthropic) | On every service, even when disabled, each budget must cover `AGENT_MAX_REQUESTS * (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS)`. At default limits this is 224,768 tokens for OpenAI or Gemini and 416,768 for Anthropic. The user limit cannot exceed the deployment budget. |
 
 ### Rolling back
 
@@ -581,24 +584,36 @@ host a second agency on the same deployment.
 The admin-only assistant is off by default (`AGENT_ENABLED=false`).
 
 1. Run `alembic upgrade head`.
-2. Confirm that the provider's data-processing terms (Google for `gemini`,
-   Anthropic for `anthropic`) cover customer data in chats.
-3. Run the live evaluation on synthetic data from a shell without
-   `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*` (the script refuses to
-   start while any is set and builds its own SQLite database per scenario):
-   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.5-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`
-   (or `AGENT_MODEL=gemini-4-hydrogen` for stronger reasoning and tool use; note
-   `gemini-3.1-flash-lite` earliest sunset is 2027-05-07),
-   or `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 ANTHROPIC_API_KEY=... python scripts/run_agent_evaluation.py`.
-   Read the answers for scenarios marked `judge`.
-4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` and the provider's
-   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md); if
-   overriding `AGENT_CONTENT_DAYS` or `AGENT_METADATA_DAYS`, set them on
-   `worker` too because scheduled retention runs there) and
-   redeploy. Replies should stream word by word; if they arrive at once, the
-   proxy is buffering.
-5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.
-   Running replies stop and release their token reservation. Keep the tables.
+2. Confirm the selected provider's data-processing terms cover customer data in
+   chats. Both web and bot use the same assistant settings. For Luna, configure
+   `AGENT_PROVIDER=openai`, `AGENT_MODEL=gpt-6-luna`, `AGENT_REASONING_EFFORT=low`
+   and the secret `OPENAI_API_KEY`. Keep Gemini configured for extraction.
+3. For an authorized paid evaluation, use a synthetic-only shell without
+   `DATABASE_URL`, `BITRIX_WEBHOOK_URL`, `GMAIL_*`, `LEAD_FUNNEL_BIGQUERY_*`
+   or `GOOGLE_APPLICATION_CREDENTIALS`. Set the assistant variables above,
+   `AGENT_ENABLED=true` and `AGENT_EVAL_ALLOW_LIVE=1` for this run only.
+   Run `python scripts/run_agent_evaluation.py --save-answers` and review the
+   synthetic answers marked `judge`. Without live opt-in the script only
+   validates the scenarios.
+4. Enable `AGENT_ENABLED=true` on web and any active bot. Recreate the affected
+   containers with the new environment. Set retention overrides on the cleanup
+   worker too. Check that web replies stream through the proxy and that a linked
+   test account receives replies in Bitrix. Start a new web chat after a model
+   or history format change. Existing transcripts stay readable subject to access
+   and retention. Bitrix automatically starts a fresh session on the next message.
+5. To disable, turn off `BITRIX_BOT_ENABLED` on the bot and `AGENT_ENABLED` on
+   both services, then restart them. Keep the tables. To switch back, restore
+   the previous provider, model and matching key together.
+
+The OpenAI client uses `api.openai.com/v1/responses` with `store=false` and
+counts input via `/v1/responses/input_tokens` before each request. Allow both
+paths. The application replays complete local turns. OpenAI cache reads and
+writes are included in input tokens and count once towards quota. The run's
+`manifest.usage` records both counts and Luna's estimated standard-tier USD cost
+from reported usage. See [Luna pricing](https://developers.openai.com/api/docs/models/gpt-6-luna).
+For authentication failures check the key and model access on the affected
+service. Rate limits and transient outages get at most one retry before output
+or tool activity starts.
 
 ### Bitrix confirmations and carrier lookup
 
