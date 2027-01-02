@@ -56,7 +56,18 @@
 
   <div class="coi-holder-quickfill">
     {% if coi.mode != 'bulk' and coi.selected_holder_name %}
-    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.own_name %} (the named insured, own name){% endif %}{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
+    <div class="coi-holder-selection">
+      <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.own_name %} (the named insured, own name){% endif %}{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
+      {% if coi.holder_edit and not coi.holder_edit.is_open %}
+      <button type="button" class="coi-edit-holder-trigger" popovertarget="edit-holder-popover"
+              aria-label="Edit holder in library" title="Edit holder in library">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 5 4 4M3 21l5-1L21 7a2.83 2.83 0 0 0-4-4L4 16Z"/>
+        </svg>
+      </button>
+      {% endif %}
+    </div>
     {% endif %}
     <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
     <div class="coi-policy-search-row">
@@ -93,7 +104,6 @@
 
 {% if coi.holder_edit %}
 {% set edit = coi.holder_edit %}
-<button type="button" class="secondary-button coi-edit-holder-trigger" popovertarget="edit-holder-popover">Edit holder in library</button>
 <div id="edit-holder-popover" class="coi-holder-popover{% if edit.is_open %} coi-holder-popover-inline{% endif %}" {% if not edit.is_open %}popover{% endif %} role="dialog" aria-labelledby="edit-holder-popover-heading">
   <div class="coi-holder-popover-heading">
     <div>

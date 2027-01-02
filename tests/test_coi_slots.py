@@ -91,6 +91,31 @@ GL_FIELDS = (
 )
 
 
+@pytest.mark.parametrize("slots", [("ntl",), ("auto",), ("gl", "ntl"), ("auto", "ntl")])
+def test_flattened_auto_row_matches_occupying_policy(portfolio, slots):
+    session = portfolio.session
+    policies = seed_lines(session, slots=slots)
+    prep = _prepare(session, policies[slots[0]])
+    pdf = COIGenerator().generate_coi(prep.payload, prep.holder)
+    with fitz.open("pdf", pdf) as doc:
+        page = doc[0]
+        assert not list(page.widgets())
+        heading = page.get_text(clip=fitz.Rect(37, 384, 173, 396)).strip()
+        auto = "auto" in policies
+        assert heading == ("AUTOMOBILE LIABILITY" if auto else "NON-TRUCKING LIABILITY")
+        policy = policies["auto" if auto else "ntl"]
+        row = page.get_text(clip=fitz.Rect(18, 384, 594, 444))
+        assert policy.policy_number in row
+        for date in (policy.effective_date, policy.expiration_date):
+            assert date.strftime("%m/%d/%Y") in row
+        assert ("1,250,000" if auto else "800,000") in row
+        # Sample only the interior of the Auto "Other" checkbox, excluding its border.
+        checkbox = page.get_pixmap(clip=fitz.Rect(39, 434, 47, 442), colorspace=fitz.csGRAY)
+        assert (min(checkbox.samples) < 128) == (not auto)
+        if not auto:
+            assert "Non-Trucking Liability" in row
+
+
 @pytest.mark.parametrize("anchor", ["auto", "gl", "cargo"])
 def test_symmetric_defaults_and_actual_pdf(portfolio, monkeypatch, anchor):
     session = portfolio.session
